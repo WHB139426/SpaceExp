@@ -19,7 +19,7 @@ from scene.client import CameraClient, reference_camera_state
 
 DATA_ROOT = Path('/data4/haibo/data/3D_Env')
 BENCHMARK_JSON = Path(__file__).resolve().parent / 'outputs' / 'sub_benchmark_test.json'
-GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
+GOAL_MODE = 'both'  # 'first_person', 'top_down', or 'both'.
 OUTPUT_DIR = Path(__file__).resolve().parent / 'outputs'
 RESUME_DIR = None  # Set to a previous nav_batch_* directory to continue it.
 
@@ -126,7 +126,6 @@ AGENT_CONFIG = {
 TOOL_CONFIG = {
     'enable_observe': True,
     'enable_finish_task': True,
-    'enable_action': True,
     'enable_actions': True,
     'enable_turn_left': True,
     'enable_turn_right': True,
@@ -188,7 +187,6 @@ GOAL_PROMPTS = {
 Match both the camera location and the full viewing direction shown in that image.
 Finding the same object alone does not establish that the camera viewpoint matches.""",
     'top_down': """The goal image is a static top-down map.
-The green Start marker and arrow show your initial position and horizontal heading.
 The orange Target marker and arrow show the goal position and required horizontal heading.
 Reach the target position and match the target arrow's horizontal heading.
 The map remains fixed while you move. Use new first-person observations to track your progress.
@@ -438,9 +436,8 @@ def main():
             backend_name = MODEL_ADAPTERS[saved_settings['model']]['backend']
             saved_settings['model_config'] = {**saved_settings['model_config'],
                                              'server_config': saved_settings.pop('server_config')[backend_name]}
-        saved_settings['tool_config'].setdefault('enable_actions', False)
         if saved_settings != settings:
-            raise ValueError('Resume settings differ from run.json; restore the original configuration')
+            raise ValueError('Resume settings differ from run.json; use the original code and configuration or start a new batch')
         if saved_tasks != tasks:
             raise ValueError('Benchmark differs from the saved benchmark.json')
         keys = {task_key(task) for task in tasks}

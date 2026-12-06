@@ -1,8 +1,9 @@
-"""First-person SFT samples from single-step and multi-step trajectories."""
+"""Navigation SFT samples from single-step and multi-step trajectories."""
 
 from __future__ import annotations
 
 import json
+import random
 import sys
 from copy import deepcopy
 from pathlib import Path
@@ -14,10 +15,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if __name__ == '__main__' and not __package__:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from agent.tools import create_tools
+from agent.tools import create_tools, normalize_action_step
 
 
-ACTION_TOOLS = {'multi_step': 'camera_actions', 'single_step': 'camera_action'}
 OBSERVATION_FIELDS = {
     'multi_step': {'render': 'render_img_path', 'frame': 'frame_path'},
     'single_step': {'render': 'image_path'},
@@ -27,7 +27,7 @@ LOOK_STEP_DEGREES = 15
 TOOL_CONFIG = {
     'enable_observe': True,
     'enable_finish_task': True,
-    'enable_action': True,
+    'enable_actions': True,
     'enable_turn_left': True,
     'enable_turn_right': True,
     'enable_turn_up': True,
@@ -51,17 +51,27 @@ Images describe the viewpoint when obtained. Point-cloud gaps may be reconstruct
 State uncertainty when the visual evidence is insufficient, and answer once you have enough evidence."""
 
 USER_PROMPT = """Navigate from the initial view to the goal.
-Goal type: first_person.
+Goal type: {goal_type}.
 The initial view is a reference first-person video frame. The camera starts at its recorded pose.
 The goal image is a reference, not a current observation.
-The goal image is a reference first-person video frame.
-Match both the camera location and the full viewing direction shown in that image.
-Finding the same object alone does not establish that the camera viewpoint matches.
+{goal_instruction}
 Use the camera tools to inspect the current rendered first-person scene and navigate toward the goal.
 Rendered observations may contain point-cloud gaps and a different image crop from the reference video.
 When you believe you have reached the goal, report success with visual evidence.
 If you cannot reach it, report failure with a reason.
 If finish_task is available, use it to report the outcome and end the task; otherwise respond in text."""
+
+GOAL_PROMPTS = {
+    'first_person': """The goal image is a reference first-person video frame.
+Match both the camera location and the full viewing direction shown in that image.
+Finding the same object alone does not establish that the camera viewpoint matches.""",
+    'top_down': """The goal image is a static top-down map.
+The orange Target marker and arrow show the goal position and required horizontal heading.
+Reach the target position and match the target arrow's horizontal heading.
+The map remains fixed while you move. Use new first-person observations to track your progress.
+Pitch and roll are not evaluated for this goal type.""",
+}
+GOAL_TYPES = ('first_person', 'top_down', 'mixed')
 
 
 def _text_part(text):
@@ -76,14 +86,9 @@ def _image_part(path):
 
 def _step_arguments(step):
     arguments = deepcopy(step['arguments'])
-    if step['name'] == 'camera_action':
-        actions = (arguments,)
-    elif step['name'] == 'camera_actions':
-        actions = arguments['actions']
-    else:
-        return arguments
-    for action in actions:
-        action['magnitude'] = max(0.1, round(float(action['magnitude']), 1))
+    if step['name'] == 'camera_actions':
+        for action in arguments['actions']:
+            action['magnitude'] = max(0.1, round(float(action['magnitude']), 1))
     return arguments
 
 
@@ -95,9 +100,7 @@ def _action_result(action):
 
 def _observation_result(name, arguments, observation_id):
     result = {'observation_id': observation_id}
-    if name == 'camera_action':
-        result.update(_action_result(arguments))
-    elif name == 'camera_actions':
+    if name == 'camera_actions':
         result['actions'] = [
             {'key': action['key'], **_action_result(action)}
             for action in arguments['actions']
@@ -108,11 +111,13 @@ def _observation_result(name, arguments, observation_id):
 class NavigationTrajectoryDataset(Dataset):
     """Return one complete conversation and its tool schemas per trajectory.
 
-    Reference paths are relative to each scene under `data_root`. Rendered
+    First-person reference paths are relative to each scene under `data_root`.
+    Top-down goal paths are relative to `data_root`. Rendered
     observations are relative to `observation_root` and may include its
     directory name as a prefix. Frame observations are relative to each
     scene under that root. The trajectory type and source select the
-    observation field.
+    observation field. Mixed mode samples a first-person goal with
+    probability `mix_ratio` each time a trajectory is read.
     """
 
     def __init__(
@@ -122,27 +127,38 @@ class NavigationTrajectoryDataset(Dataset):
         observation_root: str | Path,
         trajectory_type: Literal['multi_step', 'single_step'] = 'multi_step',
         observation_source: Literal['render', 'frame'] = 'render',
+        goal_type: Literal['first_person', 'top_down', 'mixed'] = 'first_person',
+        mix_ratio: float = 0.5,
     ):
-        if trajectory_type not in ACTION_TOOLS:
+        if trajectory_type not in OBSERVATION_FIELDS:
             raise ValueError("trajectory_type must be 'multi_step' or 'single_step'")
         observation_fields = OBSERVATION_FIELDS[trajectory_type]
         if observation_source not in observation_fields:
             raise ValueError(f'{trajectory_type} observation_source must be one of {", ".join(observation_fields)}')
         observation_field = observation_fields[observation_source]
+        if goal_type not in GOAL_TYPES:
+            raise ValueError("goal_type must be 'first_person', 'top_down', or 'mixed'")
+        if not 0 <= mix_ratio <= 1:
+            raise ValueError('mix_ratio must be between 0 and 1')
 
         self.trajectory_json = Path(trajectory_json).expanduser().resolve()
         self.data_root = Path(data_root).expanduser().resolve()
         self.observation_root = Path(observation_root).expanduser().resolve()
         self.observation_source = observation_source
         self.trajectory_type = trajectory_type
-        route_tools = ('camera_observe', ACTION_TOOLS[trajectory_type])
+        self.goal_type = goal_type
+        self.mix_ratio = mix_ratio
+        needs_top_down = goal_type == 'top_down' or (goal_type == 'mixed' and mix_ratio < 1)
 
-        self.prompt = USER_PROMPT
+        self.prompts = {
+            view: USER_PROMPT.format(goal_type=view, goal_instruction=instruction)
+            for view, instruction in GOAL_PROMPTS.items()
+        }
         self.tools = [
             tool.schema()
             for tool in create_tools(
                 None, move_step=MOVE_STEP_M, look_step=LOOK_STEP_DEGREES,
-                enable_actions=trajectory_type == 'multi_step', **TOOL_CONFIG
+                **TOOL_CONFIG
             )
         ]
         self.trajectories = []
@@ -150,25 +166,37 @@ class NavigationTrajectoryDataset(Dataset):
         with self.trajectory_json.open(encoding='utf-8') as file:
             manifest = json.load(file)
         for row in manifest['trajectories']:
-            steps = row['route_actions']
+            steps = [normalize_action_step(step) for step in row['route_actions']]
             if (
                 len(steps) < 2
                 or steps[0]['name'] != 'camera_observe'
                 or steps[-1]['name'] != 'finish_task'
-                or any(step['name'] not in route_tools for step in steps[1:-1])
+                or any(step['name'] not in ('camera_observe', 'camera_actions') for step in steps[1:-1])
             ):
                 raise ValueError(f"Invalid {trajectory_type} trajectory: {row['scene']}/{row['pair_id']}")
+            for step in steps[1:-1]:
+                if step['name'] == 'camera_actions':
+                    actions = step['arguments'].get('actions')
+                    if (not isinstance(actions, list) or not actions
+                            or (trajectory_type == 'single_step' and len(actions) != 1)):
+                        raise ValueError(f"Invalid action list for {trajectory_type} trajectory: "
+                                         f"{row['scene']}/{row['pair_id']}")
             # finish_task leaves the camera in place and has no observation.
             if any(not step.get(observation_field) for step in steps[:-1]):
                 self.skipped_missing_observations += 1
                 continue
 
+            top_down_image = (row.get('top_down') or {}).get('goal_image')
+            if needs_top_down and not top_down_image:
+                raise ValueError(f"Missing top_down.goal_image for {row['scene']}/{row['pair_id']} "
+                                 f"in {self.trajectory_json}")
             self.trajectories.append({
                 'scene': row['scene'],
                 'pair_id': row['pair_id'],
                 'distance_group': row['distance_group'],
                 'initial_view': row['initial_view'],
                 'target_view': row['target_view'],
+                'top_down_goal_image': top_down_image,
                 'steps': [
                     {'name': step['name'], 'arguments': step['arguments'], 'image': step.get(observation_field)}
                     for step in steps
@@ -183,6 +211,14 @@ class NavigationTrajectoryDataset(Dataset):
     def __getitem__(self, index):
         row = self.trajectories[index]
         scene_dir = self.data_root / row['scene']
+        goal_type = self.goal_type
+        if goal_type == 'mixed':
+            goal_type = 'first_person' if random.random() < self.mix_ratio else 'top_down'
+        if goal_type == 'top_down':
+            goal_path = self.data_root / row['top_down_goal_image']
+        else:
+            goal_path = scene_dir / row['target_view']
+        prompt = self.prompts[goal_type]
         observation_dir = self.observation_root
         if self.observation_source == 'frame':
             observation_dir = observation_dir / row['scene']
@@ -192,8 +228,8 @@ class NavigationTrajectoryDataset(Dataset):
                 _text_part('<initial_view>'),
                 _image_part(scene_dir / row['initial_view']),
                 _text_part('</initial_view>\n<goal_view>'),
-                _image_part(scene_dir / row['target_view']),
-                _text_part(f'</goal_view>\n{self.prompt}'),
+                _image_part(goal_path),
+                _text_part(f'</goal_view>\n{prompt}'),
             ]},
         ]
         # The online runner records an initial observation before the first tool call.
@@ -239,32 +275,33 @@ class NavigationTrajectoryDataset(Dataset):
 
 def main():
     import argparse
-    import random
     import re
     from itertools import groupby
 
-    parser = argparse.ArgumentParser(description='Inspect random first-person SFT trajectories.')
+    parser = argparse.ArgumentParser(description='Inspect random navigation SFT trajectories.')
     parser.add_argument('--data-root', default='/data4/haibo/data/3D_Env')
+    parser.add_argument('--goal-type', choices=GOAL_TYPES, default='mixed')
+    parser.add_argument('--mix-ratio', type=float, default=0.5)
 
-    # parser.add_argument('--trajectory-type', choices=ACTION_TOOLS, default='multi_step')
-    # parser.add_argument('--observation-source', choices=('render', 'frame'), default='render')
-    # parser.add_argument('--trajectory-json', default='/data4/haibo/code/SpaceExp/outputs/benchmark_train_traj_real_multi_step.json')
-    # parser.add_argument('--observation-root', default='/data4/haibo/data/3D_Env/train_traj_real_multi_step_renders')
+    parser.add_argument('--trajectory-type', choices=OBSERVATION_FIELDS, default='multi_step')
+    parser.add_argument('--observation-source', choices=('render', 'frame'), default='render')
+    parser.add_argument('--trajectory-json', default='/data4/haibo/code/SpaceExp/outputs/benchmark_train_traj_real_multi_step.json')
+    parser.add_argument('--observation-root', default='/data4/haibo/data/3D_Env/train_traj_real_multi_step_renders')
 
-    # parser.add_argument('--trajectory-type', choices=ACTION_TOOLS, default='multi_step')
+    # parser.add_argument('--trajectory-type', choices=OBSERVATION_FIELDS, default='multi_step')
     # parser.add_argument('--observation-source', choices=('render', 'frame'), default='frame')
     # parser.add_argument('--trajectory-json', default='/data4/haibo/code/SpaceExp/outputs/benchmark_train_traj_real_multi_step.json')
     # parser.add_argument('--observation-root', default='/data4/haibo/data/3D_Env')
 
-    parser.add_argument('--trajectory-type', choices=ACTION_TOOLS, default='single_step')
-    parser.add_argument('--observation-source', choices=('render', 'frame'), default='render')
-    parser.add_argument('--trajectory-json', default='/data4/haibo/code/SpaceExp/outputs/benchmark_train_traj_sim_single_step.json')
-    parser.add_argument('--observation-root', default='/data4/haibo/data/3D_Env/train_traj_sim_single_step_renders')
+    # parser.add_argument('--trajectory-type', choices=OBSERVATION_FIELDS, default='single_step')
+    # parser.add_argument('--observation-source', choices=('render', 'frame'), default='render')
+    # parser.add_argument('--trajectory-json', default='/data4/haibo/code/SpaceExp/outputs/benchmark_train_traj_sim_single_step.json')
+    # parser.add_argument('--observation-root', default='/data4/haibo/data/3D_Env/train_traj_sim_single_step_renders')
 
 
     parser.add_argument('--model-path', type=Path, default='/data4/haibo/weights/Qwen3.5-9B')
     parser.add_argument('--num-samples', type=int, default=1)
-    parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--seed', type=int, default=33)
     args = parser.parse_args()
     if args.num_samples < 1:
         parser.error('--num-samples must be positive')
@@ -279,12 +316,16 @@ def main():
         observation_root=args.observation_root,
         trajectory_type=args.trajectory_type,
         observation_source=args.observation_source,
+        goal_type=args.goal_type,
+        mix_ratio=args.mix_ratio,
     )
     processor = AutoProcessor.from_pretrained(args.model_path.expanduser(), local_files_only=True)
     indices = random.Random(args.seed).sample(range(len(dataset)), min(args.num_samples, len(dataset)))
     image_pad = '<|image_pad|>'
     image_pad_runs = re.compile(rf'(?:{re.escape(image_pad)})+')
-    print(f'{len(dataset):,} {dataset.trajectory_type} trajectories ({dataset.observation_source} observations)')
+    print(f'{len(dataset):,} {dataset.trajectory_type} trajectories '
+          f'({dataset.goal_type} goals, {dataset.observation_source} observations)')
+    random.seed(args.seed)
     for index in indices:
         sample = dataset[index]
         encoded = encode_navigation_sample(sample, processor)

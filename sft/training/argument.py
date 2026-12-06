@@ -1,4 +1,4 @@
-"""Command-line arguments for first-person navigation SFT."""
+"""Command-line arguments for navigation SFT."""
 
 from dataclasses import dataclass, field
 from typing import Literal, Optional, Sequence, List
@@ -19,6 +19,8 @@ class DataArguments:
     observation_root: str
     trajectory_type: Literal['multi_step', 'single_step'] = 'multi_step'
     observation_source: Literal['render', 'frame'] = 'render'
+    goal_type: Literal['first_person', 'top_down', 'mixed'] = 'first_person'
+    mix_ratio: float = 0.5
 
 
 @dataclass

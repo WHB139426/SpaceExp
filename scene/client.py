@@ -88,9 +88,6 @@ class CameraClient:
     def observe(self):
         return self._observation('observe')
 
-    def action(self, key, magnitude=None):
-        return self._observation('action', key=key, magnitude=magnitude)
-
     def actions(self, actions):
         return self._observation('actions', actions=actions)
 

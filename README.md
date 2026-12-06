@@ -79,9 +79,7 @@ outputs/nav_batch_<model>_<goal_mode>_<timestamp>/
 
 ## 模型工具
 
-基础工具为 `camera_observe()` 和 `camera_action(key, magnitude=None)`，每次成功调用都附上一张当前第一视角 PNG。
-
-`main_nav.py` 和 `main_nav_batch.py` 默认开启 `camera_actions(actions)`，通过 `TOOL_CONFIG['enable_actions']` 控制。传入任意长度的非空动作列表，比如 `[{"key":"turn_left","magnitude":45},{"key":"move_forward","magnitude":1.0},{"key":"turn_down"}]`。每个动作以执行上一项后的相机位姿为起点，沿用单动作的开关、单位和默认幅度。全部处理完后返回最后一张第一视角图及每项的执行状态。受阻动作保持相机原位，后续动作继续执行。批量只增加一次观察，俯视轨迹仍包含每次移动经过的位置。续跑旧批次时，把 `enable_actions` 设为 `False` 以匹配旧配置。
+使用 `camera_observe()` 查看当前第一视角。移动和转向统一调用 `camera_actions(actions)`，通过 `TOOL_CONFIG['enable_actions']` 控制。需要在一次动作后观察时传入单项列表，例如 `[{"key":"move_forward","magnitude":0.5}]`。可以一次规划多个动作时，按执行顺序把它们放在同一列表。每个动作从前一项结束时的位姿开始，整个列表只返回一张第一视角图，执行状态按顺序保存在 `result.actions`。受阻动作保持相机原位，后续动作继续执行。俯视轨迹记录每次移动经过的位置。
 
 可选工具 `finish_task(status, reason)` 用于主动结束任务，`status` 只能是 `success` 或 `failure`，`reason` 为简短英文依据。导航入口默认通过 `TOOL_CONFIG['enable_finish_task']` 开启此工具。有效调用会记录工具结果并立即结束本次 agent loop；无效参数返回工具错误，允许模型重试。同一轮在结束工具之后的其他调用会标记为未执行。终端输出和 `result.json` 记录工具返回的状态，例如：
 
@@ -95,7 +93,7 @@ outputs/nav_batch_<model>_<goal_mode>_<timestamp>/
 
 单任务 `result.json`、批量每条任务的 `result.json` 和总表 `results.json` 均包含 `target_camera`。它保留 `cameras.json` 原始记录，包括 `extrinsic`、`intrinsic`、`W/H`、帧索引、时间与原图路径；另外保存目标图片绝对路径 `image`、世界坐标位置 `position`、单位视线 `forward`、单位镜头上方向 `up` 和 OpenCV 约定的 `camera_to_world`。`extrinsic_convention="world_to_camera_opencv"` 表明原始外参将世界坐标变换到相机坐标；`position/forward/up` 与 `final_camera` 使用相同世界坐标系，可直接用于位置与朝向误差计算。目标内参对应原始 target 图片，`final_camera.intrinsics` 对应渲染后的观察图片。尚未读取到目标相机就出错时，`target_camera` 为 `null`。续跑旧批次时，会从各任务的 `task.json` 补齐旧格式结果中的目标参数，不重跑模型或渲染。
 
-两个导航入口各自通过 `TOOL_CONFIG` 控制工具和动作。`enable_observe`、`enable_action`、`enable_actions`、`enable_reset` 分别控制观察、单动作、批量动作和重置。`enable_move_forward/backward/left/right/up/down` 分别控制六种平移，`enable_turn_left/right/up/down` 分别控制四种转向。当前允许前进和四种转向，`enable_top_down` 默认关闭，`enable_finish_task` 默认开启。被禁用的工具和动作会从模型的工具 schema 移除。
+两个导航入口各自通过 `TOOL_CONFIG` 控制工具和动作。`enable_observe`、`enable_actions`、`enable_reset` 分别控制观察、动作和重置。`enable_move_forward/backward/left/right/up/down` 分别控制六种平移，`enable_turn_left/right/up/down` 分别控制四种转向。当前允许前进和四种转向，`enable_top_down` 默认关闭，`enable_finish_task` 默认开启。被禁用的工具和动作会从模型的工具 schema 移除。
 
 可选工具 `camera_reset()` 无参数，通过 `enable_reset` 控制，两个导航入口默认开启。它恢复本次任务起始视角的完整位姿，并新增一条 `command="reset"` 的第一视角观察。俯视图在重置位置断开轨迹。若重置后的渲染失败，相机恢复重置前的位姿。
 
@@ -112,7 +110,7 @@ outputs/nav_batch_<model>_<goal_mode>_<timestamp>/
 
 ## 会话输出
 
-每条导航任务保存 `conversation.json`、观察 PNG、对应相机元数据 JSON 和 Blender 的 `render.log`。单动作图片及配套 JSON、轨迹图的文件名包含动作和幅度，例如 `0002_move_forward_0.3.png`、`0002_move_forward_0.3.json`、`0002_move_forward_0.3_top_down.png`。被边界阻止的动作追加 `_blocked`，普通观察使用 `0001_observe.png` 这样的文件名。`top_down.png` 随轨迹更新。
+每条导航任务保存 `conversation.json`、观察 PNG、对应相机元数据 JSON 和 Blender 的 `render.log`。动作观察及配套文件使用 `0002_actions.png`、`0002_actions.json` 和 `0002_actions_top_down.png` 这样的文件名，普通观察使用 `0001_observe.png`。`top_down.png` 随轨迹更新。
 
 导航输出保存在 `outputs/nav_<场景名>_<模型名>_<时间戳>/`，额外保存 `initial_view.jpg`、`target_view.jpg`（保留原图片扩展名）和 `task.json`。参考图直接复制原文件，`task.json` 保存对应相机记录供本地检查；目标相机矩阵不作为文本发送给模型；启用俯视图工具后，模型可以通过地图标记看到目标位置和朝向。
 
@@ -120,7 +118,7 @@ outputs/nav_batch_<model>_<goal_mode>_<timestamp>/
 
 新会话的 `conversation.json` 在 `image_url.url` 中保存本地图片绝对路径。后端仅在发送请求时读取图片并转换为 Base64 data URL，保留聊天记录中的路径。导航参考图在清理较旧观察图片时始终保留。
 
-`trajectory.json` 累计记录每次观察的位置、距估计地面的高度 `height_above_floor`、镜头视线 `forward`、水平前进方向 `heading`、相机上方向、动作和图像路径。`magnitude` 保存补全默认值后的动作幅度，也是文件名中的幅度；`applied_magnitude` 保存实际执行幅度，俯仰被 ±90° 上限截断时可能更小。被边界阻止时记录 `blocked=true`、英文 `reason` 和 `applied_magnitude=0`，位置和姿态保持原样，并保存一张当前观察；这些动作状态也通过工具结果返回给模型。普通观察的幅度为 `null`、`blocked=false`、`reason=null`。六种平移单位均为米，转动单位为度。原地转头、受阻动作和重复观察都会保留记录。图中红色箭头表示当前前进方向，历史轨迹只绘制连线，颜色条使用观察序号。默认观察仅发送第一视角图片；启用 `camera_top_down` 后可按需查看俯视图，相机位姿参数仍只保存在本地。
+`trajectory.json` 累计记录每次观察的位姿、离地高度和图像路径。动作观察的 `command` 为 `actions`，其中每项的 `magnitude` 是补全默认值后的幅度，`applied_magnitude` 是实际执行幅度。受阻时记录 `blocked=true`、英文 `reason` 和 `applied_magnitude=0`。这些逐项状态也会返回给模型。`action_positions` 记录列表执行前和每项动作结束后的位置。平移幅度以米为单位，转向幅度以度为单位。俯视图用红色箭头表示当前朝向，颜色条使用观察序号。
 
 `SCENE_CONFIG` 的 `trajectory_resolution`、`trajectory_samples` 和 `trajectory_max_height` 分别控制俯视图背景的分辨率、采样数和地面以上的可见高度，用于裁掉天花板；`trajectory_dpi` 和 `trajectory_arrow_length` 控制图表输出 DPI 和朝向箭头长度。`up` 统一定义水平移动、左右转动和本地地图的向上方向；默认从场景估计，也可以手动覆盖，不改变初始相机位姿。每张相机元数据 JSON 中的 `top_down_frame` 保存投影坐标轴、原点、中心和范围。隐藏文件 `.top_down_background.png` 缓存背景，地图范围未变时不会重复渲染背景。
 
@@ -179,7 +177,7 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 
 ## First-person 导航基线
 
-下表使用 `sub_benchmark_test.json` 中同一组 120 条第一视角任务。位姿成功要求最终三维位置误差 ≤ 0.5 m 且完整视线方向夹角 ≤ 30°，`max_steps`、`error` 和 `interrupted` 均计为失败。批次 `summary.json` 中的 `self_reported_success_rate` 另行记录模型自报结果。批量动作开启时，模型可以使用 `camera_action` 和 `camera_actions`。
+下表使用 `sub_benchmark_test.json` 中同一组 120 条第一视角任务。位姿成功要求最终三维位置误差 ≤ 0.5 m 且完整视线方向夹角 ≤ 30°，`max_steps`、`error` 和 `interrupted` 均计为失败。批次 `summary.json` 中的 `self_reported_success_rate` 另行记录模型自报结果。两列对应历史批次当时的工具配置。统一动作工具后的评估使用新批次目录。
 
 | 模型 | 单动作工具 | 开启批量动作工具 |
 |---|---:|---:|
@@ -209,6 +207,8 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 | Single-step | 412,411 | 18.38 | 6–42 | 367,537 | 16.38 | 4–40 |
 
 训练数据中的 Step 按 `route_actions` 里的工具调用计数，包含 `camera_observe` 和 `finish_task`。Action 指一次前进或转向，俯仰也计为转向。当前 multi-step 数据的每个 `camera_actions` 包含 4 个 action，共返回一张观测图。包含两张参考图后，每条对话平均有 9.38 张图片（multi-step）或 19.38 张图片（single-step）。同一个 case 的三种配置可见本地预览 `outputs/analysis/paired-navigation-trajectories.jpg`。
+
+新生成的 single-step 轨迹用单项 `camera_actions` 列表记录每一步。SFT loader 和 Blender 回放在读取旧清单时会把 `camera_action` 转成单项列表，并继续使用原有步骤顺序、观测路径和渲染缓存。
 
 ### 生成与渲染
 
@@ -250,16 +250,17 @@ bash sft/scripts/train.sh
 python sft/dataset/navigation.py --num-samples 1
 ```
 
-## vLLM 启动命令
+## vLLM 0.34.0 启动命令
 
 ### Qwen3.5-9B
 
-使用本地权重和原生 262,144-token 上下文，不修改 RoPE。需要 vLLM >= 0.17.0；
-在安装了 vLLM 的推理环境中运行。GPU 编号和显存参数按实际资源调整，先使用单并发。
-参考 [vLLM 官方 recipe](https://recipes.vllm.ai/Qwen/Qwen3.5-9B)。
+以下示例使用本地权重、原生 262,144-token 上下文和单并发，假定推理独占一张 GPU。
+vLLM 0.34.0 默认在 warmup 后按可用显存分配 KV cache。共享 GPU 时可加 `--gpu-memory-utilization 0.50` 为其他进程留显存。
+测 SFT 模型时，将权重路径换成已导出的模型目录或包含完整权重的 checkpoint。
+[vLLM 0.34.0 发布说明](https://github.com/vllm-project/vllm/releases/tag/v0.34.0#before-you-upgrade) · [Qwen3.5-9B 官方 recipe](https://recipes.vllm.ai/Qwen/Qwen3.5-9B)
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 \
+CUDA_VISIBLE_DEVICES=2 \
 VLLM_ENGINE_READY_TIMEOUT_S=3600 \
 vllm serve /data4/haibo/weights/Qwen3.5-9B \
   --served-model-name qwen3.5-9b \
@@ -268,7 +269,6 @@ vllm serve /data4/haibo/weights/Qwen3.5-9B \
   --tensor-parallel-size 1 \
   --max-model-len 262144 \
   --max-num-seqs 1 \
-  --gpu-memory-utilization 0.50 \
   --reasoning-parser qwen3 \
   --enable-prefix-caching \
   --limit-mm-per-prompt '{"image":100,"video":0}'
@@ -284,42 +284,42 @@ Qwen3.5 的配置只传 `enable_thinking`；本地模板不读取 `reasoning_eff
 工具调用由框架解析原始 XML 文本，启动时不要添加 `--enable-auto-tool-choice` 或
 `--tool-call-parser`，客户端继续发送工具 schema 和 `tool_choice="none"`。
 
-### Qwen3.8-Flash-Next-FP8 (vLLM 0.31.0)
+### Qwen3.8-Flash-Next-FP8
 
 Uses the native 262,144-token context window without RoPE scaling overrides.
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 \
 VLLM_ENGINE_READY_TIMEOUT_S=3600 \
-VLLM_PLE_CPU_OFFLOAD=1 \
 vllm serve /data4/haibo/weights/Qwen3.8-Flash-Next-FP8 \
   --served-model-name qwen3.8-flash-next \
   --host 127.0.0.1 \
   --port 8000 \
   --tensor-parallel-size 2 \
+  --engram-config '{"cpu_offload":true}' \
   --max-model-len 262144 \
   --max-num-seqs 16 \
   --gpu-memory-utilization 0.95 \
   --enable-prefix-caching \
   --enable-prompt-tokens-details \
-  --no-enable-flashinfer-autotune \
+  --disable-flashinfer-autotune \
   --allowed-local-media-path /data4/haibo \
   --limit-mm-per-prompt '{"image":100,"video":100}'
 ```
 
-### Qwen3.8-27B-FP8 (vLLM 0.31.0)
+### Qwen3.8-27B-FP8
 
 Requires `transformers>=5.8.0`. Uses the native 262,144-token context window
 without RoPE scaling overrides.
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 \
+CUDA_VISIBLE_DEVICES=0,1 \
 VLLM_ENGINE_READY_TIMEOUT_S=3600 \
 vllm serve /data4/haibo/weights/Qwen3.8-27B-FP8 \
   --served-model-name qwen3.8-27b \
   --host 127.0.0.1 \
   --port 8000 \
-  --tensor-parallel-size 1 \
+  --tensor-parallel-size 2 \
   --max-model-len 262144 \
   --kv-cache-dtype fp8 \
   --reasoning-parser qwen3 \
@@ -329,12 +329,12 @@ vllm serve /data4/haibo/weights/Qwen3.8-27B-FP8 \
   --gpu-memory-utilization 0.95 \
   --enable-prefix-caching \
   --enable-prompt-tokens-details \
-  --no-enable-flashinfer-autotune \
+  --disable-flashinfer-autotune \
   --allowed-local-media-path /data4/haibo \
   --limit-mm-per-prompt '{"image":100,"video":100}'
 ```
 
-以下两个模型的命令参考 [AgentHarness/SERVING.md](../AgentHarness/SERVING.md)，原仓库使用 vLLM 0.30.0。
+以下两个模型的命令基于 AgentHarness 的配置，并使用 vLLM 0.34.0 的参数名。[AgentHarness/SERVING.md](../AgentHarness/SERVING.md)
 端口分别调整为 8002 和 8003，GPU 编号、并行度和显存配置按实际可用硬件调整。
 客户端解析原生工具文本，因此两个服务也不启用自动工具解析。
 DeepSeek 保留原仓库的 `deepseek_v41` tokenizer 和 Engram CPU offload 参数。
@@ -357,7 +357,7 @@ vllm serve /data4/haibo/weights/GLM-5.3-Flash \
   --gpu-memory-utilization 0.95 \
   --enable-prefix-caching \
   --enable-prompt-tokens-details \
-  --no-enable-flashinfer-autotune \
+  --disable-flashinfer-autotune \
   --attention-backend FLASH_ATTN_MLA_SPARSE
 ```
 
@@ -380,7 +380,7 @@ vllm serve /data4/haibo/weights/DeepSeek-V4.1-Flash-1017 \
   --gpu-memory-utilization 0.95 \
   --enable-prefix-caching \
   --enable-prompt-tokens-details \
-  --no-enable-flashinfer-autotune \
+  --disable-flashinfer-autotune \
   --mm-encoder-tp-mode data \
   --enable-expert-parallel \
   --enforce-eager \

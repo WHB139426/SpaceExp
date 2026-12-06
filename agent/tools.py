@@ -19,13 +19,19 @@ def _observation(record, view='first_person_view') -> ToolOutput:
     )
 
 
+def normalize_action_step(step):
+    """Read historical single-action steps through the unified action schema."""
+    if step['name'] == 'camera_action':
+        return {**step, 'name': 'camera_actions', 'arguments': {'actions': [step['arguments']]}}
+    return step
+
+
 def create_tools(camera, *, move_step, look_step, enable_move_backward=True,
                  enable_move_left=True, enable_move_right=True, enable_top_down=False,
                  enable_finish_task=False, enable_move_up=False, enable_move_down=False,
-                 enable_observe=True, enable_action=True, enable_move_forward=True,
+                 enable_observe=True, enable_actions=True, enable_move_forward=True,
                  enable_turn_left=True, enable_turn_right=True,
-                 enable_turn_up=True, enable_turn_down=True, enable_reset=False,
-                 enable_actions=False) -> list[Tool]:
+                 enable_turn_up=True, enable_turn_down=True, enable_reset=False) -> list[Tool]:
     action_keys = []
     movement_description = ''
     for key, enabled, description in (
@@ -72,21 +78,15 @@ def create_tools(camera, *, move_step, look_step, enable_move_backward=True,
     def camera_observe():
         return _observation(camera.observe())
 
-    def check_action_key(key):
-        if key not in action_keys:
-            raise ValueError(f'Action disabled or unknown: {key}. Allowed actions: {", ".join(action_keys)}')
-
-    def camera_action(key, magnitude=None):
-        check_action_key(key)
-        return _observation(camera.action(key, magnitude))
-
     def camera_actions(actions):
         if not isinstance(actions, list) or not actions:
             raise ValueError('actions must be a non-empty list of camera actions')
         for action in actions:
             if not isinstance(action, dict) or 'key' not in action:
                 raise ValueError('Each action must be an object with a key and optional magnitude')
-            check_action_key(action['key'])
+            key = action['key']
+            if key not in action_keys:
+                raise ValueError(f'Action disabled or unknown: {key}. Allowed actions: {", ".join(action_keys)}')
         return _observation(camera.actions(actions))
 
     action_parameters = {
@@ -94,18 +94,19 @@ def create_tools(camera, *, move_step, look_step, enable_move_backward=True,
         'properties': {
             'key': {'type': 'string', 'enum': action_keys},
             'magnitude': {
-                'type': 'number', 'exclusiveMinimum': 0,
+                'type': ['number', 'null'], 'exclusiveMinimum': 0,
                 'description': (
                     'Distance in meters for any move action (one scene unit equals one meter), '
                     'or angle in degrees for a turn. '
-                    f'Omit to move {move_step:g} meters or turn {look_step:g} degrees.'
+                    f'Omit or pass null to move {move_step:g} meters or turn {look_step:g} degrees.'
                 ),
             },
         },
         'required': ['key'], 'additionalProperties': False,
     }
-    tools = [
-        Tool(
+    tools = []
+    if enable_observe:
+        tools.append(Tool(
             name='camera_observe',
             description=(
                 'Return one image showing the current first-person camera view, with a crosshair, without moving. '
@@ -113,12 +114,16 @@ def create_tools(camera, *, move_step, look_step, enable_move_backward=True,
             ),
             parameters={'type': 'object', 'properties': {}, 'additionalProperties': False},
             function=camera_observe,
-        ),
-        Tool(
-            name='camera_action',
+        ))
+    if enable_actions and action_keys:
+        tools.append(Tool(
+            name='camera_actions',
             description=(
-                'Execute one action relative to the current first-person camera and return its updated view as one image. '
-                'Useful, for example, for approaching an object or looking around to gather visual evidence. '
+                'Execute a non-empty list of one or more camera actions in order. '
+                'Each action starts from the pose left by the preceding action. '
+                'Pass one action when you need a new image before deciding what to do next. '
+                'Pass multiple actions when you can plan them together. '
+                'Return one first-person image after the last action and an ordered status for each action. '
                 'Actions are relative to the current first-person viewpoint and use the scene up direction for ground movement. '
                 f'{movement_description}'
                 'Horizontal translations are relative to the current first-person horizontal heading, never fixed world axes. '
@@ -127,34 +132,13 @@ def create_tools(camera, *, move_step, look_step, enable_move_backward=True,
                 'The initial forward direction is the configured initial frame\'s viewing direction projected onto the ground plane. '
                 f'{turn_description}'
                 'Looking up or down does not change the direction of any translation. '
-                'The initial camera position and complete orientation are preserved from the configured initial frame. '
                 'One scene unit is one meter. Movement magnitudes are in meters; turn magnitudes are in degrees. '
-                f'Default distance for each translation: {move_step:g} meters. '
-                f'Default turn angle: {look_step:g} degrees. '
                 'Magnitudes must be positive and finite. '
                 'When scene-boundary limits are enabled, the entire path of any translation must stay inside the scene boundary with camera clearance. '
                 'The camera center must also stay within the configured minimum and maximum heights in meters above the estimated floor. '
-                'A blocked move keeps the camera in place and returns blocked=true, reason, and applied_magnitude=0, together with the current view. '
-                'Enabled turns remain available when a translation is blocked. '
+                'A blocked move keeps the camera in place for that action, reports blocked=true, reason, and applied_magnitude=0, and allows the list to continue. '
                 'Height limits are a configured range, not detected local ceilings; '
                 'furniture and interior obstacles are not collision-tested.'
-            ),
-            parameters=action_parameters,
-            function=camera_action,
-        ),
-    ]
-    enabled_tools = {'camera_observe': enable_observe, 'camera_action': enable_action and bool(action_keys)}
-    tools = [tool for tool in tools if enabled_tools[tool.name]]
-    if enable_actions and action_keys:
-        tools.append(Tool(
-            name='camera_actions',
-            description=(
-                'Execute an ordered list of camera moves and turns relative to the pose left by the preceding action. '
-                'Returns one first-person image after the entire list and a text status for each action. '
-                'If a move is blocked, the camera stays in place for that move and the list continues. '
-                f'{movement_description}{vertical_description}{turn_description}'
-                'Use a JSON array of action objects. Magnitudes use meters for moves and degrees for turns. '
-                'Omit a magnitude or pass null to use the default for that action.'
             ),
             parameters={
                 'type': 'object',

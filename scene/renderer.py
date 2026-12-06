@@ -328,13 +328,9 @@ class SceneRenderer:
         self.index = 0
         self.observations = []
 
-    def observe(self, command='observe', magnitude=None, applied_magnitude=None, blocked=False, reason=None,
-                *, action_results=None, action_positions=None):
+    def observe(self, command='observe', *, action_results=None, action_positions=None):
         index = self.index + 1
-        label = command if magnitude is None else f'{command}_{str(magnitude).removesuffix(".0")}'
-        if blocked:
-            label += '_blocked'
-        image = self.output / f'{index:04d}_{label}.png'
+        image = self.output / f'{index:04d}_{command}.png'
         metadata = image.with_suffix('.json')
         top_down = image.with_name(image.stem + '_top_down.png')
         trajectory_path = self.output / 'trajectory.json'
@@ -347,14 +343,12 @@ class SceneRenderer:
                 'observation_id': index, 'image': str(image),
                 'width': self.config['resolution'], 'height': self.config['resolution'],
             }
-            if magnitude is not None:
-                record.update(magnitude=magnitude, applied_magnitude=applied_magnitude, blocked=blocked, reason=reason)
             if action_results is not None:
                 record['actions'] = action_results
             observation = {
                 **record, 'command': command,
-                'magnitude': magnitude, 'applied_magnitude': applied_magnitude,
-                'blocked': blocked, 'reason': reason,
+                'magnitude': None, 'applied_magnitude': None,
+                'blocked': False, 'reason': None,
                 'position': list(self.camera.location),
                 'height_above_floor': (self.camera.location - self.floor).dot(self.up),
                 'forward': list(self.camera.rotation_quaternion @ Vector((0, 0, -1))),
@@ -399,10 +393,6 @@ class SceneRenderer:
             self.heading = heading
             raise
 
-    def action(self, key, magnitude=None):
-        magnitude = self._action_magnitude(key, magnitude)
-        return self._run_actions([(key, magnitude)], batched=False)
-
     def actions(self, actions):
         if not isinstance(actions, list) or not actions:
             raise ValueError('actions must be a non-empty list of camera actions')
@@ -412,7 +402,7 @@ class SceneRenderer:
                 raise ValueError('Each action must be an object with a key and optional magnitude')
             key = action['key']
             commands.append((key, self._action_magnitude(key, action.get('magnitude'))))
-        return self._run_actions(commands, batched=True)
+        return self._run_actions(commands)
 
     def _action_magnitude(self, key, magnitude):
         if not isinstance(key, str) or key not in MOVE_ACTIONS | TURN_ACTIONS:
@@ -424,15 +414,11 @@ class SceneRenderer:
             raise ValueError('Magnitude must be a positive finite number')
         return magnitude
 
-    def _run_actions(self, commands, *, batched):
+    def _run_actions(self, commands):
         position = self.camera.location.copy()
         rotation = self.camera.rotation_quaternion.copy()
         heading = self.heading.copy()
         try:
-            if not batched:
-                key, magnitude = commands[0]
-                return self.observe(key, magnitude, **self._apply_action(key, magnitude))
-
             positions = [list(position)]
             results = []
             for key, magnitude in commands:

@@ -21,6 +21,7 @@ PROJECT_DIR = Path(__file__).resolve().parents[1]
 if not __package__:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from agent.tools import normalize_action_step
 from main_nav_batch import SCENE_CONFIG as NAV_SCENE_CONFIG
 from scene.client import CameraClient
 
@@ -50,7 +51,6 @@ class RenderOptions:
     sync_only: bool
     position_tolerance_m: float
     angle_tolerance_degrees: float
-    action_tool: str = 'camera_action'
     render_image_field: str = 'image_path'
 
 
@@ -74,7 +74,7 @@ def write_json(path, data, *, expected_file=None):
 
 
 def plan_fingerprint(data):
-    """Identify the input plan independently of the render paths added below."""
+    """Identify the input plan independently of render paths and top-down goals."""
     digest = hashlib.sha256()
 
     def add(value):
@@ -85,7 +85,11 @@ def plan_fingerprint(data):
     for row in data['trajectories']:
         steps = [{key: value for key, value in step.items() if key not in ('image_path', 'render_img_path')}
                  for step in row['route_actions']]
-        add({**row, 'route_actions': steps})
+        plan = {**row, 'route_actions': steps}
+        if 'top_down' in plan:
+            del plan['top_down']
+            plan['task_ids'] = {key: value for key, value in row['task_ids'].items() if key != 'top_down'}
+        add(plan)
     return digest.hexdigest()
 
 
@@ -111,8 +115,7 @@ def pose_errors(actual, planned):
     return math.dist(actual['position'], planned['position']), max(angles)
 
 
-def render_route(row, root, data_root, scene_config, position_tolerance, angle_tolerance,
-                 action_tool='camera_action'):
+def render_route(row, root, data_root, scene_config, position_tolerance, angle_tolerance):
     folder = route_dir(root, row)
     folder.mkdir(parents=True, exist_ok=True)
     attempt = Path(mkdtemp(prefix='attempt_', dir=folder))
@@ -121,13 +124,10 @@ def render_route(row, root, data_root, scene_config, position_tolerance, angle_t
               'attempt_dir': str(attempt.relative_to(root)), 'status': 'error'}
     images = []
     try:
-        steps = row['route_actions']
-        intermediate_tools = {action_tool}
-        if action_tool == 'camera_actions':
-            intermediate_tools.add('camera_observe')  # An identical-pose video frame has no movement.
+        steps = [normalize_action_step(step) for step in row['route_actions']]
         if (len(steps) < 2 or steps[0]['name'] != 'camera_observe' or steps[-1]['name'] != 'finish_task'
-                or any(s['name'] not in intermediate_tools for s in steps[1:-1])):
-            raise ValueError(f'Expected camera_observe, {action_tool} steps, and finish_task')
+                or any(s['name'] not in ('camera_actions', 'camera_observe') for s in steps[1:-1])):
+            raise ValueError('Expected camera_observe, camera_actions steps, and finish_task')
         scene_dir = data_root / row['scene']
         cameras = json.loads((scene_dir / 'cameras.json').read_text(encoding='utf-8'))
         matches = [c for c in cameras if c['image_path'] == row['initial_view']]
@@ -143,7 +143,7 @@ def render_route(row, root, data_root, scene_config, position_tolerance, angle_t
                 else:
                     if name == 'camera_observe':
                         observation = camera.observe()
-                    elif name == 'camera_actions':
+                    else:
                         observation = camera.actions(**step['arguments'])
                         if len(observation['actions']) != len(step['arguments']['actions']):
                             raise RuntimeError('Blender returned an incomplete action batch')
@@ -153,12 +153,7 @@ def render_route(row, root, data_root, scene_config, position_tolerance, angle_t
                             result.update(status='blocked', step=index, sub_action=sub_action,
                                           reason=action_result.get('reason'))
                             break
-                    else:
-                        observation = camera.action(**step['arguments'])
                     image = Path(observation['image'])
-                    if observation.get('blocked'):
-                        result.update(status='blocked', step=index, reason=observation.get('reason'))
-                        break
                 if not image.is_file() or image.stat().st_size == 0:
                     raise FileNotFoundError(f'Missing rendered image: {image}')
                 actual = json.loads(image.with_suffix('.json').read_text(encoding='utf-8'))
@@ -204,8 +199,7 @@ def render_pending(jobs, results, root, options):
                 row = next(queue, None)
                 if row is not None:
                     pending.add(pool.submit(render_route, row, root, options.data_root, options.scene_config,
-                                            options.position_tolerance_m, options.angle_tolerance_degrees,
-                                            options.action_tool))
+                                            options.position_tolerance_m, options.angle_tolerance_degrees))
 
             counts = Counter(r['status'] for r in results.values())
             for _ in range(options.num_workers):
@@ -295,18 +289,18 @@ def run(options):
                     'data_root': str(options.data_root.resolve()), 'scene_config': options.scene_config,
                     'position_tolerance_m': options.position_tolerance_m,
                     'angle_tolerance_degrees': options.angle_tolerance_degrees}
-        if options.action_tool != 'camera_action':
-            settings['action_tool'] = options.action_tool
         run_path = root / 'run.json'
         if run_path.is_file():
             saved = json.loads(run_path.read_text(encoding='utf-8'))
             previous = saved.copy()
+            # The raw plan still identifies old steps and their cached images.
+            previous.pop('action_tool', None)
             if previous.get('input_sha256') == legacy_hash and 'input_plan_sha256' not in previous:
                 del previous['input_sha256']
                 previous['input_plan_sha256'] = settings['input_plan_sha256']
             if previous != settings:
                 raise ValueError('Input or rendering settings changed; choose a new OUTPUT_DIR')
-            if saved != previous:
+            if 'input_plan_sha256' not in saved:
                 write_json(run_path, settings)
         else:
             write_json(run_path, settings)

@@ -29,7 +29,7 @@ def main():
                             scene_config=SCENE_CONFIG, num_workers=NUM_WORKERS, max_trajectories=MAX_TRAJECTORIES,
                             retry_errors=RETRY_ERRORS, sync_only=SYNC_ONLY,
                             position_tolerance_m=POSITION_TOLERANCE_M,
-                            angle_tolerance_degrees=ANGLE_TOLERANCE_DEGREES, action_tool='camera_actions',
+                            angle_tolerance_degrees=ANGLE_TOLERANCE_DEGREES,
                             render_image_field='render_img_path')
     return run(options)
 

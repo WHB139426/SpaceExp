@@ -35,8 +35,8 @@ def sample_indices(length, requested):
     return [round(i * (length - 1) / (count - 1)) for i in range(count)]
 
 
-def camera_action(key, magnitude):
-    return {'name': 'camera_action', 'arguments': {'key': key, 'magnitude': float(magnitude)}}
+def action_step(key, magnitude):
+    return {'name': 'camera_actions', 'arguments': {'actions': [{'key': key, 'magnitude': float(magnitude)}]}}
 
 
 def horizontal(vector, up):
@@ -48,7 +48,7 @@ def yaw_action(heading, desired, up):
     angle = math.degrees(math.atan2(np.dot(up, np.cross(heading, desired)), np.dot(heading, desired)))
     if abs(angle) <= 1e-7:
         return None
-    return camera_action('turn_left' if angle > 0 else 'turn_right', abs(angle))
+    return action_step('turn_left' if angle > 0 else 'turn_right', abs(angle))
 
 
 def plan_actions(waypoints, scene_up):
@@ -89,7 +89,7 @@ def plan_actions(waypoints, scene_up):
         nonlocal heading
         turn = yaw_action(heading, desired, up)
         if turn is not None:
-            args = turn['arguments']
+            args = turn['arguments']['actions'][0]
             sign = 1 if args['key'] == 'turn_left' else -1
             split = (args['magnitude'] >= SPLIT_YAW_MIN_DEGREES
                      and following_distance >= SPLIT_YAW_MIN_FOLLOWING_MOVE_M)
@@ -99,7 +99,7 @@ def plan_actions(waypoints, scene_up):
             if split:
                 rotate_view(up, angle)
                 heading = heading * math.cos(angle) + np.cross(up, heading) * math.sin(angle)
-                record(camera_action(args['key'], args['magnitude']), waypoint_index)
+                record(action_step(args['key'], args['magnitude']), waypoint_index)
             rotate_view(up, angle)
             heading = desired
             record(turn, waypoint_index)
@@ -109,7 +109,7 @@ def plan_actions(waypoints, scene_up):
         if abs(degrees) > 1e-7:
             rotate_view(np.cross(heading, up), change)
             key = 'turn_up' if degrees > 0 else 'turn_down'
-            record(camera_action(key, abs(degrees)), waypoint_index)
+            record(action_step(key, abs(degrees)), waypoint_index)
 
     record({'name': 'camera_observe', 'arguments': {}})
     travel_pitch = start_pitch
@@ -131,7 +131,7 @@ def plan_actions(waypoints, scene_up):
         for part in range(1, parts + 1):
             next_distance = distance if part == parts else distance * part / parts
             position = start + heading * next_distance
-            record(camera_action('move_forward', next_distance - traveled), index)
+            record(action_step('move_forward', next_distance - traveled), index)
             traveled = next_distance
 
     target_forward = np.asarray(target['forward'])

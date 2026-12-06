@@ -33,8 +33,6 @@ def main():
                 params = request.get('params', {})
                 if operation == 'observe':
                     result = renderer.observe()
-                elif operation == 'action':
-                    result = renderer.action(**params)
                 elif operation == 'actions':
                     result = renderer.actions(**params)
                 elif operation == 'reset':

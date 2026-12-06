@@ -493,43 +493,63 @@ def save_preview(directory, cameras, poses, frame, pair, output):
         plt.close(fig)
 
 
-def ground_markers(frame, initial_pose, target_pose):
+def ground_markers(frame, *poses):
     basis = np.column_stack((frame['right'], frame['ahead']))
-    positions = np.stack((initial_pose[:3, 3], target_pose[:3, 3]))
+    positions = np.stack([pose[:3, 3] for pose in poses])
     xy = (positions - frame['origin']) @ basis
-    directions = np.stack((initial_pose[:3, 2], target_pose[:3, 2])) @ basis
+    directions = np.stack([pose[:3, 2] for pose in poses]) @ basis
     lengths = np.linalg.norm(directions, axis=1)
     if not np.isfinite(xy).all() or not np.isfinite(directions).all() or np.any(lengths < 1e-6):
-        raise ValueError('Both endpoints need a finite position and a defined horizontal viewing direction')
+        raise ValueError('Each marker needs a finite position and a defined horizontal viewing direction')
     return xy, directions / lengths[:, None]
 
 
 def draw_goal(frame, initial_pose, target_pose, output):
+    """Draw the target and optionally the starting pose when provided."""
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
 
-    xy, directions = ground_markers(frame, initial_pose, target_pose)
+    poses = [target_pose]
+    markers = [(GOAL_TARGET_COLOR, '*', 'Target', 270)]
+    if initial_pose is not None:
+        poses.insert(0, initial_pose)
+        markers.insert(0, (GOAL_START_COLOR, 'o', 'Start', 130))
+    xy, directions = ground_markers(frame, *poses)
     tips = xy + directions * GOAL_ARROW_LENGTH
     low = np.minimum([frame['xlim'][0], frame['ylim'][0]], np.minimum(xy, tips).min(axis=0) - .15)
     high = np.maximum([frame['xlim'][1], frame['ylim'][1]], np.maximum(xy, tips).max(axis=0) + .15)
-    fig, ax = plt.subplots(figsize=(GOAL_IMAGE_RESOLUTION / GOAL_DPI, GOAL_IMAGE_RESOLUTION / GOAL_DPI), constrained_layout=True)
+    side = GOAL_IMAGE_RESOLUTION / GOAL_DPI
+    background = plt.imread(frame['background'])
+    if initial_pose is None:
+        x0, x1, y0, y1 = frame['image_extent']
+        low = np.minimum(low, (x0, y0))
+        high = np.maximum(high, (x1, y1))
+        center = (low + high) / 2
+        half_span = (high - low).max() / 2
+        low, high = center - half_span, center + half_span
+        fig = plt.figure(figsize=(side, side), facecolor=background[0, 0, :3])
+        ax = fig.add_axes((0, 0, 1, 1))
+        ax.set_axis_off()
+    else:
+        fig, ax = plt.subplots(figsize=(side, side), constrained_layout=True)
     temporary = output.with_suffix('.tmp.png')
     try:
-        ax.imshow(plt.imread(frame['background']), extent=frame['image_extent'], origin='upper',
+        ax.imshow(background, extent=frame['image_extent'], origin='upper',
                   interpolation='nearest', zorder=1)
-        for i, (color, marker, label, size) in enumerate([
-            (GOAL_START_COLOR, 'o', 'Start', 130), (GOAL_TARGET_COLOR, '*', 'Target', 270),
-        ]):
+        for i, (color, marker, label, size) in enumerate(markers):
             ax.scatter(*xy[i], c=color, marker=marker, s=size, edgecolors='white', linewidths=1.3,
                        zorder=10 + i * 2, label=label)
             ax.quiver(*xy[i], *(directions[i] * GOAL_ARROW_LENGTH), angles='xy', scale_units='xy', scale=1,
                       color=color, edgecolors='white', linewidths=.7, width=.009, zorder=11 + i * 2)
-        ax.set(xlim=(low[0], high[0]), ylim=(low[1], high[1]), aspect='equal',
-               xlabel='Ground X (approx. m)', ylabel='Ground Y (approx. m)')
-        ax.set_title('Top-down navigation goal', pad=44)
-        ax.legend(loc='lower left', bbox_to_anchor=(0, 1.01), ncol=2, framealpha=1)
-        fig.savefig(temporary, dpi=GOAL_DPI, transparent=False, facecolor='white')
+        ax.set(xlim=(low[0], high[0]), ylim=(low[1], high[1]), aspect='equal')
+        if initial_pose is None:
+            ax.legend(loc='upper left', framealpha=1)
+        else:
+            ax.set(xlabel='Ground X (approx. m)', ylabel='Ground Y (approx. m)')
+            ax.set_title('Top-down navigation goal', pad=44)
+            ax.legend(loc='lower left', bbox_to_anchor=(0, 1.01), ncol=len(markers), framealpha=1)
+        fig.savefig(temporary, dpi=GOAL_DPI, transparent=False, facecolor=fig.get_facecolor())
         temporary.replace(output)
     finally:
         plt.close(fig)

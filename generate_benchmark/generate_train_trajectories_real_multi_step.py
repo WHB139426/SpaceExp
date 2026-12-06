@@ -117,12 +117,24 @@ def plan_actions(frames, scene_up):
     return route_actions
 
 
+def add_top_down_goal(trajectory, task):
+    for view in ('initial_view', 'target_view'):
+        if trajectory[view] != task[view]:
+            raise ValueError(f"Different {view} for {trajectory['scene']}/{trajectory['pair_id']}")
+    trajectory['task_ids']['top_down'] = task['id']
+    trajectory['top_down'] = {
+        'goal_image': task['goal_image'],
+        'direction_metric': task['direction_metric'],
+    }
+
+
 def generate(benchmark_json, data_root, output_json):
     if output_json.resolve() == benchmark_json.resolve():
         raise ValueError('The output path must differ from the input benchmark path')
     tasks = json.loads(benchmark_json.read_text(encoding='utf-8'))
     scene_ups = {}
     scenes = {}
+    top_down_tasks = {}
     for task in tasks:
         key = task['scene'], task.get('pair_id', task['id'])
         if task.get('scene_up') is not None:
@@ -132,6 +144,10 @@ def generate(benchmark_json, data_root, output_json):
             if key[1] in pairs:
                 raise ValueError(f'Duplicate first-person task for {key[0]}/{key[1]}')
             pairs[key[1]] = task
+        elif task.get('goal_type') == 'top_down':
+            if key in top_down_tasks:
+                raise ValueError(f'Duplicate top-down task for {key[0]}/{key[1]}')
+            top_down_tasks[key] = task
 
     rng = random.Random(SEED)
     trajectories = []
@@ -164,7 +180,7 @@ def generate(benchmark_json, data_root, output_json):
                 frames.append({'reference_index': index, **poses[frame]})
 
             route_actions = plan_actions(frames, scene_up)
-            trajectories.append({
+            trajectory = {
                 'scene': scene,
                 'pair_id': pair_id,
                 'distance_group': task['distance_group'],
@@ -175,7 +191,11 @@ def generate(benchmark_json, data_root, output_json):
                 'reference_frame_count': len(route),
                 'requested_waypoint_count': requested,
                 'route_actions': route_actions,
-            })
+            }
+            top_down_task = top_down_tasks.get((scene, pair_id))
+            if top_down_task is not None:
+                add_top_down_goal(trajectory, top_down_task)
+            trajectories.append(trajectory)
 
     data = {
         'source_benchmark': benchmark_json.name,

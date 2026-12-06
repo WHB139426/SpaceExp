@@ -1,4 +1,4 @@
-"""Train Qwen3.5 on first-person navigation trajectories."""
+"""Train Qwen3.5 on navigation trajectories."""
 
 from dataclasses import dataclass
 import logging
