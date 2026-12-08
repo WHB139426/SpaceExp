@@ -183,21 +183,27 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 | Model | Goal Type | Overall Success | Near | Medium | Far | Avg. Position Error | Avg. Direction Error | Avg. Steps | Avg. Steps (Success) | Avg. Actions |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Qwen3.5-9B (SFT) | First-person | 40.00% (48/120) | 47.50% (19/40) | 35.00% (14/40) | 37.50% (15/40) | 0.92 m | 31.36° | 12.13 | 12.08 | 40.50 |
-| Qwen3.8-Flash-Next | First-person | 17.50% (21/120) | 27.50% (11/40) | 15.00% (6/40) | 10.00% (4/40) | 1.36 m | 38.65° | 22.58 | 16.10 | 40.69 |
+| Qwen3.8-Flash-Next (Medium) | First-person | 17.50% (21/120) | 27.50% (11/40) | 15.00% (6/40) | 10.00% (4/40) | 1.36 m | 38.65° | 22.58 | 16.10 | 40.69 |
+| GLM 5.3 Flash (OpenRouter, Low) | First-person | 17.50% (21/120) | 30.00% (12/40) | 17.50% (7/40) | 5.00% (2/40) | 1.44 m | 46.22° | 21.48 | 12.05 | 42.44 |
+| Qwen3.8-Flash-Next (Low) | First-person | 9.17% (11/120) | 12.50% (5/40) | 12.50% (5/40) | 2.50% (1/40) | 1.42 m | 43.95° | 12.49 | 9.82 | 18.47 |
 | Qwen3.8-27B | First-person | 9.17% (11/120) | 15.00% (6/40) | 10.00% (4/40) | 2.50% (1/40) | 1.47 m | 48.85° | 22.83 | 16.27 | 27.98 |
 | Muse-Glimmer-30B | First-person | 6.67% (8/120) | 15.00% (6/40) | 2.50% (1/40) | 2.50% (1/40) | 1.70 m | 58.96° | 15.83 | 12.38 | 17.17 |
 | Nemotron 3.5 Super VL | First-person | 5.83% (7/120) | 10.00% (4/40) | 0.00% (0/40) | 7.50% (3/40) | 1.83 m | 67.11° | 28.53 | 14.43 | 17.57 |
 | Qwen3.5-9B | First-person | 2.50% (3/120) | 5.00% (2/40) | 2.50% (1/40) | 0.00% (0/40) | 1.87 m | 61.09° | 20.63 | 10.00 | 28.23 |
 | Qwen3.5-9B (SFT) | Top-down | 29.17% (35/120) | 37.50% (15/40) | 35.00% (14/40) | 15.00% (6/40) | 1.05 m | 44.98° | 8.88 | 8.23 | 27.50 |
-| Qwen3.8-Flash-Next | Top-down | 6.67% (8/120) | 7.50% (3/40) | 7.50% (3/40) | 5.00% (2/40) | 1.55 m | 57.47° | 20.24 | 22.75 | 34.76 |
+| Qwen3.8-Flash-Next (Medium) | Top-down | 6.67% (8/120) | 7.50% (3/40) | 7.50% (3/40) | 5.00% (2/40) | 1.55 m | 57.47° | 20.24 | 22.75 | 34.76 |
+| GLM 5.3 Flash (OpenRouter, Low) | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.54 m | 70.40° | 19.28 | 17.00 | 33.87 |
 | Qwen3.8-27B | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.74 m | 75.62° | 32.96 | 30.25 | 38.33 |
 | Nemotron 3.5 Super VL | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.89 m | 86.68° | 32.89 | 22.00 | 14.35 |
+| Qwen3.8-Flash-Next (Low) | Top-down | 2.50% (3/120) | 2.50% (1/40) | 5.00% (2/40) | 0.00% (0/40) | 1.56 m | 61.03° | 11.80 | 9.33 | 16.51 |
 | Muse-Glimmer-30B | Top-down | 2.50% (3/120) | 2.50% (1/40) | 2.50% (1/40) | 2.50% (1/40) | 1.75 m | 83.57° | 12.90 | 9.33 | 13.53 |
 | Qwen3.5-9B | Top-down | 0.00% (0/120) | 0.00% (0/40) | 0.00% (0/40) | 0.00% (0/40) | 1.99 m | 82.38° | 14.21 | — | 14.78 |
 
 12 月 3–5 日的三组批次同时开放 `camera_action` 和 `camera_actions`。12 月 7 日的微调批次只开放统一后的 `camera_actions`，其中 2,040 次调用均包含 4 个动作。该批次以 `finish_task(success)` 结束全部 240 条任务，客观判定成功 83 条。批次记录保存服务名和地址，微调身份由用户确认，具体服务权重路径待核实。[Flash-Next 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261203_191953_888092/) · [27B 批次](outputs/nav_batch_qwen3.8-27b_both_20261204_104246_920833/) · [12-05 9B 批次](outputs/nav_batch_qwen3.5-9b_both_20261205_122336_665012/) · [12-07 9B SFT 批次](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/)
 
 Muse-Glimmer 和 Nemotron 两批使用同一份 benchmark 和统一后的 `camera_actions`。Muse-Glimmer 的 240 条任务均以 `finish_task` 结束。Nemotron 有 90 条达到 50 轮上限，另有 1 条 Top-down 任务触发输出 token 上限，均计入对应组的分母。[Muse-Glimmer 批次](outputs/nav_batch_muse-glimmer-30b_both_20261207_133323_139339/) · [Nemotron 批次](outputs/nav_batch_nemotron-3.5-super-vl_both_20261207_144337_898100/)
+
+12 月 7 日新增的 GLM 和 Flash-Next 批次均使用 `low` 推理档、30 轮上限和统一后的 `camera_actions`。此前的 Flash-Next 批次使用 `medium` 推理档、50 轮上限，并同时开放单动作和批量动作工具。GLM 有 6 条请求报错，First-person 2 条、Top-down 4 条，均计入各组分母。[GLM 批次](outputs/nav_batch_glm-5.3-flash-openrouter_both_20261207_171322_004588/) · [Flash-Next Low 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261207_222739_592859/)
 
 历史批次和 First-person 对比表已归档。Terra 批量动作的历史 benchmark 共 120 条，其中 22 条遇到 API 限流，归档表按其余 98 条计算指标。[历史 First-person 表](outputs/performance_archive/pre_rerun_20261203/first_person_results.md)
 

@@ -23,7 +23,7 @@ GOAL_MODE = 'both'  # 'first_person', 'top_down', or 'both'.
 OUTPUT_DIR = Path(__file__).resolve().parent / 'outputs'
 RESUME_DIR = None  # Set to a previous nav_batch_* directory to continue it.
 
-MODEL = "qwen3.8-flash-next"
+MODEL = "deepseek-v4.1-flash-openrouter"
 
 MODEL_GENERATION_CONFIGS = {
     "nemotron-3.5-super-vl": {
@@ -47,7 +47,7 @@ MODEL_GENERATION_CONFIGS = {
         "temperature": 1.0,
         "top_p": 0.95,
         "top_k": 64,
-        "reasoning_strength": "low",  # "low", "medium", "high", "xhigh"
+        "reasoning_strength": "high",  # "low", "medium", "high", "xhigh"
     },
     "glm-5.3-flash": {
         "server_config": {
@@ -77,40 +77,43 @@ MODEL_GENERATION_CONFIGS = {
         "server_config": {
             "base_url": "https://openrouter.ai/api/v1",
             "timeout": 300,
-            # "provider": {"only": ["sail-research"]},
+            "provider": {"sort": "price"},
         },
         "max_tokens": 16 * 1024,
         "temperature": 1.0,
         "top_p": 1.0,
-        "reasoning_effort": "low", # low=25, high=50, xhigh=75, max=100; accepts 1..100.
+        "reasoning_effort": "high", # low=25, high=50, xhigh=75, max=100; accepts 1..100.
     },
     "glm-5.3-flash-openrouter": {
         "api_model": "z-ai/glm-5.3-flash",
         "server_config": {
             "base_url": "https://openrouter.ai/api/v1",
             "timeout": 300,
+            "provider": {"sort": "price"},
         },
         "max_tokens": 16 * 1024,
         "temperature": 1.0,
         "top_p": 0.95,
-        "reasoning_effort": "low", # "low", "high", "max"
+        "reasoning_effort": "high", # "low", "high", "max"
     },
     "kimi-k3.1-pro-openrouter": {
         "api_model": "moonshotai/kimi-k3.1-pro",
         "server_config": {
             "base_url": "https://openrouter.ai/api/v1",
             "timeout": 300,
+            "provider": {"sort": "price"},
         },
         "max_tokens": 16 * 1024,
         "temperature": 1.0,
         "top_p": 0.95,
-        "reasoning_effort": "low", # "low", "high", "max"
+        "reasoning_effort": "high", # "low", "high", "max"
     },
     "hy4-flash-openrouter": {
         "api_model": "tencent/hy4-flash",
         "server_config": {
             "base_url": "https://openrouter.ai/api/v1",
             "timeout": 300,
+            "provider": {"sort": "price"},
         },
         "max_tokens": 16 * 1024,
         "temperature": 0.9,
