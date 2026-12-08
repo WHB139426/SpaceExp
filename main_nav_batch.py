@@ -23,9 +23,32 @@ GOAL_MODE = 'both'  # 'first_person', 'top_down', or 'both'.
 OUTPUT_DIR = Path(__file__).resolve().parent / 'outputs'
 RESUME_DIR = None  # Set to a previous nav_batch_* directory to continue it.
 
-MODEL = "qwen3.5-9b"
+MODEL = "qwen3.8-flash-next"
 
 MODEL_GENERATION_CONFIGS = {
+    "nemotron-3.5-super-vl": {
+        "server_config": {
+            "base_url": "http://127.0.0.1:8006/v1",
+            "timeout": 300,
+        },
+        "max_tokens": 16 * 1024,
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": -1,
+        "enable_thinking": True,
+        "medium_effort": True,
+    },
+    "muse-glimmer-30b": {
+        "server_config": {
+            "base_url": "http://127.0.0.1:8004/v1",
+            "timeout": 300,
+        },
+        "max_tokens": 16 * 1024,
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "reasoning_strength": "low",  # "low", "medium", "high", "xhigh"
+    },
     "glm-5.3-flash": {
         "server_config": {
             "base_url": "http://127.0.0.1:8002/v1",
@@ -35,7 +58,7 @@ MODEL_GENERATION_CONFIGS = {
         "temperature": 1.0,
         "top_p": 0.95,
         "top_k": 0,
-        "reasoning_effort": "max",  # "low", "high", "max"
+        "reasoning_effort": "high",  # "low", "high", "max"
         "preserve_thinking": True,
     },
     "deepseek-v4.1-flash": {
@@ -47,7 +70,52 @@ MODEL_GENERATION_CONFIGS = {
         "temperature": 1.0,
         "top_p": 1.0,
         "top_k": 0,
-        "reasoning_effort": 75,  # low=25, high=50, xhigh=75, max=100; accepts 1..100.
+        "reasoning_effort": 50,  # low=25, high=50, xhigh=75, max=100; accepts 1..100.
+    },
+    "deepseek-v4.1-flash-openrouter": {
+        "api_model": "deepseek/deepseek-v4.1-flash-1017",
+        "server_config": {
+            "base_url": "https://openrouter.ai/api/v1",
+            "timeout": 300,
+            # "provider": {"only": ["sail-research"]},
+        },
+        "max_tokens": 16 * 1024,
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "reasoning_effort": "low", # low=25, high=50, xhigh=75, max=100; accepts 1..100.
+    },
+    "glm-5.3-flash-openrouter": {
+        "api_model": "z-ai/glm-5.3-flash",
+        "server_config": {
+            "base_url": "https://openrouter.ai/api/v1",
+            "timeout": 300,
+        },
+        "max_tokens": 16 * 1024,
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "reasoning_effort": "low", # "low", "high", "max"
+    },
+    "kimi-k3.1-pro-openrouter": {
+        "api_model": "moonshotai/kimi-k3.1-pro",
+        "server_config": {
+            "base_url": "https://openrouter.ai/api/v1",
+            "timeout": 300,
+        },
+        "max_tokens": 16 * 1024,
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "reasoning_effort": "low", # "low", "high", "max"
+    },
+    "hy4-flash-openrouter": {
+        "api_model": "tencent/hy4-flash",
+        "server_config": {
+            "base_url": "https://openrouter.ai/api/v1",
+            "timeout": 300,
+        },
+        "max_tokens": 16 * 1024,
+        "temperature": 0.9,
+        "top_p": None,  # OpenRouter does not list top_p for HY4 Flash.
+        "reasoning_effort": "high",
     },
     "qwen3.5-9b": {
         "server_config": {
@@ -101,7 +169,7 @@ MODEL_GENERATION_CONFIGS = {
             "timeout": 300,
         },
         "max_output_tokens": 16 * 1024,
-        "reasoning_effort": "medium",  # "low", "medium", "high", "xhigh", "max"
+        "reasoning_effort": "high",  # "low", "medium", "high", "xhigh", "max"
         "reasoning_summary": "auto",
     },
     "gpt-6.1-terra": {
@@ -110,14 +178,14 @@ MODEL_GENERATION_CONFIGS = {
             "timeout": 300,
         },
         "max_output_tokens": 16 * 1024,
-        "reasoning_effort": "medium", # "low", "medium", "high", "xhigh", "max"
+        "reasoning_effort": "high", # "low", "medium", "high", "xhigh", "max"
         "reasoning_summary": "auto",
     },
 }
 
 
 AGENT_CONFIG = {
-    "max_steps": 50,
+    "max_steps": 30,
     "max_conversation_images": 7,
     "verbose": True,  # Print tool calls, OpenAI reasoning summaries and usage.
     'preserve_prompt_images': True,  # Retain both references while trimming older observations.

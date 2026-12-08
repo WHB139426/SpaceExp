@@ -3,15 +3,25 @@
 from ..types import ChatProtocol
 from .deepseek import DeepSeekProtocol
 from .glm import GLMProtocol
+from .muse_glimmer import MuseGlimmerProtocol
+from .nemotron import NemotronProtocol
 from .openai import OpenAIProtocol
+from .openrouter import OpenRouterProtocol
 from .qwen import QwenProtocol
 
 
 PROTOCOLS = {"qwen": QwenProtocol, "glm": GLMProtocol,
-             "deepseek": DeepSeekProtocol, "openai": OpenAIProtocol}
+             "deepseek": DeepSeekProtocol, "muse_glimmer": MuseGlimmerProtocol,
+             "nemotron": NemotronProtocol, "openai": OpenAIProtocol, "openrouter": OpenRouterProtocol}
 MODEL_ADAPTERS = {
+    "nemotron-3.5-super-vl": {"backend": "vllm", "protocol": "nemotron"},
+    "muse-glimmer-30b": {"backend": "vllm", "protocol": "muse_glimmer"},
     "glm-5.3-flash": {"backend": "vllm", "protocol": "glm"},
     "deepseek-v4.1-flash": {"backend": "vllm", "protocol": "deepseek"},
+    "deepseek-v4.1-flash-openrouter": {"backend": "openrouter", "protocol": "openrouter"},
+    "glm-5.3-flash-openrouter": {"backend": "openrouter", "protocol": "openrouter"},
+    "kimi-k3.1-pro-openrouter": {"backend": "openrouter", "protocol": "openrouter"},
+    "hy4-flash-openrouter": {"backend": "openrouter", "protocol": "openrouter"},
     "qwen3.5-9b": {"backend": "vllm", "protocol": "qwen"},
     "qwen3.8-27b": {"backend": "vllm", "protocol": "qwen"},
     "qwen3.8-flash-next": {"backend": "vllm", "protocol": "qwen"},

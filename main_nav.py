@@ -21,6 +21,29 @@ OUTPUT_DIR = str(Path(__file__).resolve().parent / "outputs")
 MODEL = "qwen3.8-flash-next"
 
 MODEL_GENERATION_CONFIGS = {
+    "nemotron-3.5-super-vl": {
+        "server_config": {
+            "base_url": "http://127.0.0.1:8006/v1",
+            "timeout": 300,
+        },
+        "max_tokens": 16 * 1024,
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": -1,
+        "enable_thinking": True,
+        "medium_effort": False,
+    },
+    "muse-glimmer-30b": {
+        "server_config": {
+            "base_url": "http://127.0.0.1:8004/v1",
+            "timeout": 300,
+        },
+        "max_tokens": 16 * 1024,
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64,
+        "reasoning_strength": "high",  # "low", "medium", "high", "xhigh"
+    },
     "glm-5.3-flash": {
         "server_config": {
             "base_url": "http://127.0.0.1:8002/v1",

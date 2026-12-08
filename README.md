@@ -1,8 +1,8 @@
 # SpaceExp
 
-SpaceExp 在 ARKitScenes、ScanNet 和 ScanNet++ 的点云重建场景中运行图像目标导航。Agent 根据起点和目标参考图调用相机工具，Blender 按请求返回第一视角观察。项目支持第一视角和俯视地图两种目标，以及单动作和批量动作两种调用方式。
+SpaceExp 在 ARKitScenes、ScanNet 和 ScanNet++ 的点云重建场景中运行图像目标导航。Agent 根据起点和目标参考图调用相机工具，Blender 按请求返回第一视角观察。目标可以是第一视角帧或俯视地图，`camera_actions` 接收单项或多项动作。
 
-当前已完成导航基线评估和两套配对的 SFT 轨迹数据。每套包含 22,437 条第一视角轨迹，可组成 `multi_step + render`、`multi_step + frame` 和 `single_step + render` 三种训练配置。Qwen3.5-9B 的 `multi_step + render` 训练已保存 `checkpoint-300`，SFT 后的导航评估待完成。
+两套训练轨迹各包含 22,437 对相同的起终点。Multi-step 数据支持第一视角和俯视目标，已按场景拆为 17,839 条 SFT 轨迹和 4,598 条 RL 轨迹。Qwen3.5-9B 的 `multi_step + render + mixed` 训练已完成 1,115 步并导出权重。最新提交的微调评估结果为 First-person 48/120、Top-down 35/120。
 
 ## 运行导航
 
@@ -13,7 +13,7 @@ python main_nav.py
 python main_nav_batch.py
 ```
 
-`main_nav.py` 当前选择 Qwen3.8-Flash-Next，需先启动对应的本地 vLLM 服务。`main_nav_batch.py` 当前选择 GPT-6.1-Terra，运行前设置 `OPENAI_API_KEY`。GPT 使用 Responses API，Qwen、GLM 和 DeepSeek 使用本地 vLLM Chat Completions。各模型的 backend 和 protocol 在 `agent/protocols/__init__.py` 注册，导航入口共用 `agent.models.create_model`、相机工具和 agent loop。`verbose=True` 打印每轮工具调用、可用的推理摘要和 token usage。
+`main_nav.py` 当前选择 Qwen3.8-Flash-Next，`main_nav_batch.py` 当前选择 Qwen3.5-9B。运行前启动对应的本地 vLLM 服务。选择 GPT 时设置 `OPENAI_API_KEY`。GPT 使用 Responses API，Qwen、GLM 和 DeepSeek 使用本地 vLLM Chat Completions。各模型的 backend 和 protocol 在 `agent/protocols/__init__.py` 注册，导航入口共用 `agent.models.create_model`、相机工具和 agent loop。`verbose=True` 打印每轮工具调用、可用的推理摘要和 token usage。
 
 GLM 和 DeepSeek 的推理配置及工具协议参考 `../AgentHarness/protocols/`，仅迁入模型协议，共用现有相机工具、图像历史管理和 agent loop。
 在对应导航入口选择 `MODEL`，通过该模型的 `server_config` 配置服务。
@@ -147,8 +147,7 @@ outputs/nav_batch_<model>_<goal_mode>_<timestamp>/
 
 图片保存到 `GOAL_IMAGE_DIR/<source>/<scene>/<配对ID>.png`，默认目录为 `/data4/haibo/data/3D_Env/top_down_goals/`。
 分辨率、DPI、箭头长度和颜色由顶部 `GOAL_IMAGE_RESOLUTION`、`GOAL_DPI`、`GOAL_ARROW_LENGTH`、
-`GOAL_START_COLOR`、`GOAL_TARGET_COLOR` 控制。默认 960×960，只显示静态场景背景、绿色 Start 和
-橙色 Target 及两者的水平朝向箭头，不绘制参考路线、执行历史或目标第一视角。图例为英文，保留米制地面坐标尺度。
+`GOAL_START_COLOR`、`GOAL_TARGET_COLOR` 控制。生成 benchmark 时会画出起点和终点。现有 train/test 目标图由 `backup/generate_top_down_views.py` 刷新为 960×960 的铺满版式，橙色星标和箭头表示目标位置与水平朝向，英文图例置于左上角。该脚本读取两个完整 benchmark，并写入同一个 `top_down_goals/` 目录。
 每个场景只渲染一次俯视背景，所有配对复用该背景叠加标记。
 
 `PREVIEW_DIR/index.md` 同时链接第一视角配对预览和俯视目标图。报告中的 `goal_variants` 区分配对数、
@@ -175,18 +174,34 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 `task.json` 保存实际英文 prompt，结果保存 `goal_type`、`pair_id`、`direction_metric`，俯视任务还保存 `scene_up`。
 后续客观评分应按 `direction_metric` 选择完整 forward 夹角或水平朝向夹角；summary 仍统计模型自报结果。
 
-## First-person 导航基线
+本地示例取自 `benchmark_test.json` 的 `scene0355_00_0003`，展示配对的目标图、2.1 米俯视参考路线和沿途 8 张第一视角视频帧。[查看 JPG](outputs/analysis/benchmark_goal_types_and_route_scene0355_00_0003.jpg)
 
-下表使用 `sub_benchmark_test.json` 中同一组 120 条第一视角任务。位姿成功要求最终三维位置误差 ≤ 0.5 m 且完整视线方向夹角 ≤ 30°，`max_steps`、`error` 和 `interrupted` 均计为失败。批次 `summary.json` 中的 `self_reported_success_rate` 另行记录模型自报结果。两列对应历史批次当时的工具配置。统一动作工具后的评估使用新批次目录。
+## 导航评估
 
-| 模型 | 单动作工具 | 开启批量动作工具 |
-|---|---:|---:|
-| GPT-6.1-Terra | 90/120 (75.00%) | 74/120 (61.67%) |
-| Qwen3.8-Flash-Next | 14/120 (11.67%) | 23/120 (19.17%) |
-| Qwen3.8-27B | 14/120 (11.67%) | — |
-| Qwen3.5-9B | 0/120 (0.00%) | 3/120 (2.50%) |
+下表使用 `sub_benchmark_test.json` 中同一组 120 对起终点，每种目标类型包含 40 条 Near、40 条 Medium 和 40 条 Far。成功要求以 `finish_task` 结束，且最终三维位置误差 ≤ 0.5 m、方向误差 ≤ 30°。First-person 比较完整视线方向，Top-down 比较水平朝向。`Avg. Steps` 统计保存的 assistant 轮次，包含 `finish_task`。`Avg. Actions` 统计执行记录中的前进、平移和转向动作，批量列表逐项计数，包含受阻尝试。
 
-这些数字来自 `outputs/nav_batch_*` 下的历史批次。模型参数和提示词以各次 `run.json` 为准。Terra 开启批量动作的批次中有 22 条以 `error` 结束。
+| Model | Goal Type | Overall Success | Near | Medium | Far | Avg. Position Error | Avg. Direction Error | Avg. Steps | Avg. Steps (Success) | Avg. Actions |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Qwen3.5-9B (SFT) | First-person | 40.00% (48/120) | 47.50% (19/40) | 35.00% (14/40) | 37.50% (15/40) | 0.92 m | 31.36° | 12.13 | 12.08 | 40.50 |
+| Qwen3.8-Flash-Next | First-person | 17.50% (21/120) | 27.50% (11/40) | 15.00% (6/40) | 10.00% (4/40) | 1.36 m | 38.65° | 22.58 | 16.10 | 40.69 |
+| Qwen3.8-27B | First-person | 9.17% (11/120) | 15.00% (6/40) | 10.00% (4/40) | 2.50% (1/40) | 1.47 m | 48.85° | 22.83 | 16.27 | 27.98 |
+| Muse-Glimmer-30B | First-person | 6.67% (8/120) | 15.00% (6/40) | 2.50% (1/40) | 2.50% (1/40) | 1.70 m | 58.96° | 15.83 | 12.38 | 17.17 |
+| Nemotron 3.5 Super VL | First-person | 5.83% (7/120) | 10.00% (4/40) | 0.00% (0/40) | 7.50% (3/40) | 1.83 m | 67.11° | 28.53 | 14.43 | 17.57 |
+| Qwen3.5-9B | First-person | 2.50% (3/120) | 5.00% (2/40) | 2.50% (1/40) | 0.00% (0/40) | 1.87 m | 61.09° | 20.63 | 10.00 | 28.23 |
+| Qwen3.5-9B (SFT) | Top-down | 29.17% (35/120) | 37.50% (15/40) | 35.00% (14/40) | 15.00% (6/40) | 1.05 m | 44.98° | 8.88 | 8.23 | 27.50 |
+| Qwen3.8-Flash-Next | Top-down | 6.67% (8/120) | 7.50% (3/40) | 7.50% (3/40) | 5.00% (2/40) | 1.55 m | 57.47° | 20.24 | 22.75 | 34.76 |
+| Qwen3.8-27B | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.74 m | 75.62° | 32.96 | 30.25 | 38.33 |
+| Nemotron 3.5 Super VL | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.89 m | 86.68° | 32.89 | 22.00 | 14.35 |
+| Muse-Glimmer-30B | Top-down | 2.50% (3/120) | 2.50% (1/40) | 2.50% (1/40) | 2.50% (1/40) | 1.75 m | 83.57° | 12.90 | 9.33 | 13.53 |
+| Qwen3.5-9B | Top-down | 0.00% (0/120) | 0.00% (0/40) | 0.00% (0/40) | 0.00% (0/40) | 1.99 m | 82.38° | 14.21 | — | 14.78 |
+
+12 月 3–5 日的三组批次同时开放 `camera_action` 和 `camera_actions`。12 月 7 日的微调批次只开放统一后的 `camera_actions`，其中 2,040 次调用均包含 4 个动作。该批次以 `finish_task(success)` 结束全部 240 条任务，客观判定成功 83 条。批次记录保存服务名和地址，微调身份由用户确认，具体服务权重路径待核实。[Flash-Next 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261203_191953_888092/) · [27B 批次](outputs/nav_batch_qwen3.8-27b_both_20261204_104246_920833/) · [12-05 9B 批次](outputs/nav_batch_qwen3.5-9b_both_20261205_122336_665012/) · [12-07 9B SFT 批次](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/)
+
+Muse-Glimmer 和 Nemotron 两批使用同一份 benchmark 和统一后的 `camera_actions`。Muse-Glimmer 的 240 条任务均以 `finish_task` 结束。Nemotron 有 90 条达到 50 轮上限，另有 1 条 Top-down 任务触发输出 token 上限，均计入对应组的分母。[Muse-Glimmer 批次](outputs/nav_batch_muse-glimmer-30b_both_20261207_133323_139339/) · [Nemotron 批次](outputs/nav_batch_nemotron-3.5-super-vl_both_20261207_144337_898100/)
+
+历史批次和 First-person 对比表已归档。Terra 批量动作的历史 benchmark 共 120 条，其中 22 条遇到 API 限流，归档表按其余 98 条计算指标。[历史 First-person 表](outputs/performance_archive/pre_rerun_20261203/first_person_results.md)
+
+历史 Qwen3.5-9B SFT 实验的 First-person 成功数为 `multi_step + render` 59/120、`single_step + render` 38/120、`multi_step + frame` 3/120。[历史 SFT 批次与明细](outputs/performance_archive/pre_rerun_20261203/first_person_results.md)
 
 ## Qwen3.5-9B 导航 SFT
 
@@ -200,6 +215,13 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 | Single-step | 从参考路线按索引均匀采样。中间 waypoint 只约束地面位置，终点匹配目标视线。起始俯仰绝对值超过 30° 时先调平。后续前进至少 0.2 m 时，将 ≥120° 的水平转向均分成两步。前进 ≥1.6 m 时，均分成每步最多 1 m 的动作。 | `outputs/benchmark_train_traj_sim_single_step.json` |
 
 清理后两份 JSON 各有 **22,437 条**轨迹，覆盖 **4,114 个**场景，起点和终点逐条对应。Near、Medium、Far 分别为 9,300、7,180、5,957 条。当前训练清单中的参考图和观测图路径均已核对。
+
+Multi-step 清单用 `task_ids.top_down` 关联俯视任务，目标图路径保存在 `top_down.goal_image`，两个目标类型共用 `route_actions`。完整 multi-step 清单按场景拆为以下两份，同一场景只会分到其中一份。
+
+| Split | Trajectories | Scenes | JSON |
+|---|---:|---:|---|
+| SFT | 17,839 | 3,291 | `outputs/benchmark_sft_train_traj_multi_step.json` |
+| RL | 4,598 | 823 | `outputs/benchmark_rl_train_traj_multi_step.json` |
 
 | 轨迹 | Step 总数 | 每条平均 Step | Step 最小–最大 | Action 总数 | 每条平均 Action | Action 最小–最大 |
 |---|---:|---:|---:|---:|---:|---:|
@@ -230,11 +252,11 @@ OPENBLAS_NUM_THREADS=1 python generate_benchmark/render_train_trajectories_sim_s
 
 | `trajectory_type` | `observation_source` | `trajectory_json`（`outputs/` 下） | `observation_root` | 观测字段 |
 |---|---|---|---|---|
-| `multi_step` | `render` | `benchmark_train_traj_real_multi_step.json` | `$data_root/train_traj_real_multi_step_renders` | `render_img_path` |
+| `multi_step` | `render` | `benchmark_sft_train_traj_multi_step.json` | `$data_root/train_traj_real_multi_step_renders` | `render_img_path` |
 | `multi_step` | `frame` | `benchmark_train_traj_real_multi_step.json` | `$data_root` | `frame_path` |
 | `single_step` | `render` | `benchmark_train_traj_sim_single_step.json` | `$data_root/train_traj_sim_single_step_renders` | `image_path` |
 
-[NavigationTrajectoryDataset](sft/dataset/navigation.py) 按配置自动选择观测字段，把一条轨迹组织成一段多模态对话。动作幅度在编码时保留一位小数。每个 assistant 工具调用使用 Qwen3.5 的空 `<think>` 前缀，loss 只覆盖工具调用到回合结束 token。训练没有单独的验证集，也没有推理时的步数和历史图片预算。Collator 默认在 49,152 tokens 截断，并同步调整图像输入。
+[NavigationTrajectoryDataset](sft/dataset/navigation.py) 按配置自动选择观测字段，把一条轨迹组织成一段多模态对话。`goal_type` 支持 `first_person`、`top_down` 和 `mixed`。`mixed` 每次读取样本时以 `mix_ratio` 的概率使用第一视角目标，否则使用俯视地图，数据集长度保持为轨迹数量。俯视模式需要清单中的 `top_down.goal_image`。动作幅度在编码时保留一位小数。每个 assistant 工具调用使用 Qwen3.5 的空 `<think>` 前缀，loss 只覆盖工具调用到回合结束 token。训练没有单独的验证集，也没有推理时的步数和历史图片预算。Collator 默认在 49,152 tokens 截断，并同步调整图像输入。
 
 从项目根目录启动训练。依赖见 [requirements.txt](requirements.txt)，`flash-attn` 需与训练环境中的 PyTorch 和 CUDA 匹配。
 
@@ -242,9 +264,11 @@ OPENBLAS_NUM_THREADS=1 python generate_benchmark/render_train_trajectories_sim_s
 bash sft/scripts/train.sh
 ```
 
-脚本当前使用 `multi_step + render`、3 张 GPU、每卡 batch size 4、梯度累积 2、学习率 `2e-5` 和 1 个 epoch。训练使用 BF16、FlashAttention 2、DeepSpeed ZeRO-3 和 gradient checkpointing，默认更新语言模型及 LM head，冻结视觉编码器和 merger。日志上报到 W&B 项目 `SpaceExp`，checkpoint 保存在 `outputs/sft/Qwen3.5-9B-nav-<trajectory_type>-<observation_source>/`。再次启动同一配置时，训练入口会自动查找该目录下最近的 checkpoint。
+脚本当前使用 `multi_step + render + mixed`，`mix_ratio=0.5`。训练使用 2 张 GPU，每卡 batch size 1，梯度累积 8，每次完整更新处理 16 条轨迹。初始学习率配置为 `2e-5`，采用 3% warmup 和 cosine schedule，共训练 1 个 epoch。训练使用 BF16、FlashAttention 2、DeepSpeed ZeRO-3 和 gradient checkpointing，默认更新语言模型及 LM head，冻结视觉编码器和 merger。
 
-下面的命令可检查样本的对话文本、图片路径、张量形状和监督标签。它使用 `navigation.py` 当前的 `single_step + render` 调试配置，也可通过命令行指定其他数据模式。
+[ZeRO-3 配置](sft/configs/zero3.json) 的 `gradient_clipping` 设为 `auto`，启动时读取 `--max_grad_norm 1`。W&B 每个 optimizer step 记录一次 loss 和裁剪前的 `grad_norm`，项目名为 `SpaceExp`。Checkpoint 每 50 步保存一次，保留最近一份，当前示例目录为 `outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/`。再次启动同一配置时，训练入口会自动查找该目录下最近的 checkpoint。
+
+下面的命令可检查样本的对话文本、图片路径、张量形状和监督标签。默认使用完整 multi-step 清单及 `render + mixed` 调试配置，可通过命令行指定其他清单或模式。
 
 ```bash
 python sft/dataset/navigation.py --num-samples 1
@@ -282,7 +306,56 @@ vllm serve /data4/haibo/weights/Qwen3.5-9B \
 Qwen3.5 的配置只传 `enable_thinking`；本地模板不读取 `reasoning_effort` 或
 `preserve_thinking`，因此不填写这两个选项。旧 Qwen 模型仍按各自配置传递这些参数。
 工具调用由框架解析原始 XML 文本，启动时不要添加 `--enable-auto-tool-choice` 或
-`--tool-call-parser`，客户端继续发送工具 schema 和 `tool_choice="none"`。
+`--tool-call-parser`，Qwen 客户端继续发送工具 schema 和 `tool_choice="none"`。
+
+### Muse-Glimmer-30B
+
+用 vLLM 0.34.0 在单张 H200 上加载本地 BF16 权重，服务地址为 `http://127.0.0.1:8004/v1`。工具调用由 vLLM 的 `muse_glimmer` 解析器转换成标准 Chat Completions `tool_calls`，SpaceExp 的 Muse 协议将它们交给现有相机工具。[官方部署配方](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B?hardware=h200)
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 \
+vllm serve /data4/haibo/weights/Muse-Glimmer-30B \
+  --served-model-name muse-glimmer-30b \
+  --host 127.0.0.1 \
+  --port 8004 \
+  --tensor-parallel-size 2 \
+  --generation-config auto \
+  --chat-template-content-format openai \
+  --limit-mm-per-prompt '{"image":100,"video":0}' \
+  --enable-auto-tool-choice \
+  --tool-call-parser muse_glimmer \
+  --reasoning-parser muse_glimmer
+```
+
+在 `main_nav.py` 或 `main_nav_batch.py` 选择 `MODEL = "muse-glimmer-30b"`。`reasoning_strength` 在两个入口的模型配置中设置，默认 `high`，也支持 `low`、`medium` 和 `xhigh`。每轮可调用一次 `camera_actions`，用一个列表传入多项动作。服务端的图片上限对应导航入口当前的 `max_conversation_images=7`。
+
+### Nemotron 3.5 Super VL NVFP4
+
+以下命令在两张 H200 上加载本地 NVFP4 权重，服务地址为 `http://127.0.0.1:8006/v1`。vLLM 使用 `qwen3_coder` 返回结构化相机调用，使用 `nemotron_v3` 分离推理文本。[官方部署配方](https://recipes.vllm.ai/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)
+
+```bash
+CUDA_VISIBLE_DEVICES=1 \
+vllm serve /data4/haibo/weights/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4 \
+  --served-model-name nemotron-3.5-super-vl \
+  --host 127.0.0.1 \
+  --port 8006 \
+  --tensor-parallel-size 1 \
+  --trust-remote-code \
+  --gpu-memory-utilization 0.95 \
+  --max-model-len 114688 \
+  --max-num-seqs 1 \
+  --mamba-backend flashinfer \
+  --mamba-ssm-cache-dtype float16 \
+  --enable-mamba-cache-stochastic-rounding \
+  --mamba-cache-philox-rounds 5 \
+  --chat-template-content-format openai \
+  --limit-mm-per-prompt '{"image":100,"video":0}' \
+  --enable-auto-tool-choice \
+  --tool-call-parser qwen3_coder \
+  --reasoning-parser nemotron_v3
+```
+
+在 `main_nav.py` 或 `main_nav_batch.py` 选择 `MODEL = "nemotron-3.5-super-vl"`。模型配置使用官方视觉任务采样参数 `temperature=0.6` 和 `top_p=0.95`。默认开启 `enable_thinking`，可设 `medium_effort=True` 使用中等推理强度。[NVIDIA 模型卡](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)
 
 ### Qwen3.8-Flash-Next-FP8
 
@@ -334,12 +407,9 @@ vllm serve /data4/haibo/weights/Qwen3.8-27B-FP8 \
   --limit-mm-per-prompt '{"image":100,"video":100}'
 ```
 
-以下两个模型的命令基于 AgentHarness 的配置，并使用 vLLM 0.34.0 的参数名。[AgentHarness/SERVING.md](../AgentHarness/SERVING.md)
-端口分别调整为 8002 和 8003，GPU 编号、并行度和显存配置按实际可用硬件调整。
-客户端解析原生工具文本，因此两个服务也不启用自动工具解析。
-DeepSeek 保留原仓库的 `deepseek_v41` tokenizer 和 Engram CPU offload 参数。
-
 ### GLM-5.3-Flash
+
+GLM 的启动配置基于 AgentHarness，默认端口为 8002。SpaceExp 在客户端解析原始工具调用文本。[AgentHarness/SERVING.md](../AgentHarness/SERVING.md)
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
@@ -363,6 +433,10 @@ vllm serve /data4/haibo/weights/GLM-5.3-Flash \
 
 ### DeepSeek-V4.1-Flash
 
+#### SpaceExp 图像导航服务
+
+运行 `main_nav.py` 或 `main_nav_batch.py` 时使用这条 H200 TP4 命令。服务加载视觉编码器，接受起点图、目标图和第一视角观测图。当前 vLLM 0.34.0 的 DeepSeek V4.1 视觉实现支持图片输入，图像导航使用标准解码。SpaceExp 从原始 DSML 文本中解析工具调用。
+
 ```bash
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
 VLLM_ENGINE_READY_TIMEOUT_S=3600 \
@@ -385,5 +459,27 @@ vllm serve /data4/haibo/weights/DeepSeek-V4.1-Flash-1017 \
   --enable-expert-parallel \
   --enforce-eager \
   --allowed-local-media-path /data4/haibo \
-  --limit-mm-per-prompt '{"image":100}'
+  --limit-mm-per-prompt '{"image":100,"video":0}'
+```
+
+#### H200 纯文本服务
+
+这条命令供纯文本客户端使用。`--language-model-only` 关闭视觉编码器。DSpark 每轮起草 5 个 token，工具调用和推理由服务端的 `deepseek_v41` 解析器处理。两条命令共用端口 8003，按用途选择一条。[H200 纯文本配方](https://recipes.vllm.ai/deepseek-ai/DeepSeek-V4.1-Flash?hardware=h200&features=tool_calling%2Creasoning%2Cspec_decoding%2Ctext_only)
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1,2,3 \
+VLLM_ENGINE_READY_TIMEOUT_S=3600 \
+VLLM_USE_RUST_FRONTEND=1 \
+vllm serve /data4/haibo/weights/DeepSeek-V4.1-Flash-1017 \
+  --served-model-name deepseek-v4.1-flash \
+  --host 127.0.0.1 \
+  --port 8003 \
+  --tensor-parallel-size 4 \
+  --tokenizer-mode deepseek_v41 \
+  --engram-config '{"cpu_offload":true}' \
+  --speculative-config '{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":true}' \
+  --tool-call-parser deepseek_v41 \
+  --enable-auto-tool-choice \
+  --reasoning-parser deepseek_v41 \
+  --language-model-only
 ```

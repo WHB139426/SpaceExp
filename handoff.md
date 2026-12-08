@@ -1,17 +1,28 @@
 # SpaceExp session handoff
 
-更新时间：2026-11-15（America/Los_Angeles）。本文件用于让新 session 继续当前项目；请先核对实际文件，保留用户之后的修改。
+更新于 2026-12-07（America/Los_Angeles）。当前训练、评估和启动方式见 [README](README.md)。
 
 ## 1. 用户偏好与最近的要求
 
 - 使用中文交流；**所有结果表格使用英文列名、模型名和类别名**。
-- 代码尽量简洁，不增加无关抽象。脚本可调参数放在文件顶部，用大写变量或配置字典，不使用 argparse。
+- 代码尽量简洁。导航与生成脚本的配置放在文件顶部。SFT 训练路径和超参数集中写在 `sft/scripts/train.sh`，并经 `train.py` 传入 dataset。
 - 用户经常亲自修改入口配置、移动文件。不要恢复用户删除或移动的文件，不要重置工作区，不要自行提交、推送或执行 `update.sh`。
 - 有明确授权的工作直接执行，不反复询问确认。不要擅自运行付费 API、全量 benchmark、重建或训练。
 - **不再计算或展示“轨迹中曾到达目标就算成功”的指标（Ever SR）**。用户明确要求忽略它。
 - 保留现有 near/medium/far **软配额**：每场景尽量 2/2/2，但可以出现 3/2/1。用户已明确决定不改成硬上限。
-- 不要将训练、导航任务逻辑重新放入 `agent/`，也不要重新引入独立的 `navigation.py`。
-- **最近用户要求记住四模型的 32 行完整分组表。** 之后说“展示四模型完整分组表”，就展示本文件末尾或下述已保存版本，不要换回只有 Overall 误差的宽表。
+- 导航入口各自维护任务配置。SFT 数据集位于 `sft/dataset/navigation.py`，可独立运行检查样本。
+- 评估表用英文，同时提供 First-person、Top-down 和 Overall/Near/Medium/Far。新一轮从 2026-12-03 开始，历史 First-person 结果与旧四模型表均保留原口径。
+
+## 当前 SFT、RL 与评估进度
+
+- 两份完整轨迹清单各有 22,437 条，共 4,114 个场景，按起终点对齐。`benchmark_train_traj_real_multi_step.json` 同时保存真实帧 `frame_path` 和 Blender 图 `render_img_path`，并通过 `task_ids.top_down`、`top_down.goal_image` 支持俯视目标。`benchmark_train_traj_sim_single_step.json` 使用 `image_path`，保存第一视角目标。
+- Multi-step 完整清单已按场景拆分。`outputs/benchmark_sft_train_traj_multi_step.json` 含 17,839 条、3,291 个场景。`outputs/benchmark_rl_train_traj_multi_step.json` 含 4,598 条、823 个场景。两份的场景集合互斥。两份都直接使用 `camera_actions`，当时仅做数据拆分。
+- 当前 `sft/scripts/train.sh` 使用 SFT 子集、`multi_step + render + mixed` 和 `mix_ratio=0.5`。`mixed` 每次读取轨迹时抽取一种目标类型，数据集仍有 17,839 条。当前设置为 2 张 GPU、每卡 batch size 1、梯度累积 8、学习率 `2e-5`。训练已完成 1 个 epoch、1,115 次 optimizer 更新，最终 train loss 为 0.2365。`outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/` 的根目录已导出 `model.safetensors`，并保留 `checkpoint-1115`。
+- 该次训练第 345 步 loss 和 `grad_norm` 分别为 0.366 和 14.42，后续回到约 0.24 和 0.35。保存的训练参数中 DeepSpeed 裁剪阈值为默认 `0`。现已将 `sft/configs/zero3.json` 顶层的 `gradient_clipping` 设为 `auto`，验证可读取 `train.sh` 的 `--max_grad_norm 1`，新启动或恢复训练时生效。W&B 记录裁剪前梯度范数。
+- 12 月 7 日批次由用户确认为 Qwen3.5-9B SFT，使用统一后的 `camera_actions`。First-person 成功 48/120，Top-down 成功 35/120。240 条任务均自报成功，2,040 次动作工具调用均包含 4 个动作。`run.json` 仅保存服务名和地址，实际服务权重路径尚未记录。[微调批次](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/)
+- 12 月 3–5 日的三个 Qwen 批次各有 240 条任务，均在两个动作工具同时开放时运行。First-person / Top-down 成功数为 Flash-Next 21/120、8/120，27B 11/120、4/120，9B 3/120、0/120。两批 9B 的测试清单和其他 `run.json` 设置一致，动作工具配置有变化。完整分组、误差、轮次和动作统计见 [README 导航评估](README.md#导航评估)。
+- 历史批次原件、独立归档副本和 [历史 First-person 表](outputs/performance_archive/pre_rerun_20261203/first_person_results.md) 均已保存。Terra 批量动作历史批次共 120 条，22 条因限流未完成，归档指标以 98 条计算。旧 SFT 对照的 First-person 成功数为 multi-step render 59/120、single-step render 38/120、multi-step frame 3/120。
+- 可视化示例选自 test benchmark 的 `scene0355_00_0003`。同一对起终点的两种目标图、2.1 米参考路线及 8 张原视频帧见 [本地 JPG](outputs/analysis/benchmark_goal_types_and_route_scene0355_00_0003.jpg)。
 
 ## 2. 项目目的
 
@@ -24,9 +35,9 @@
 每组 initial → target 有两个兄弟任务：
 
 - `first_person`：目标图是原视频的第一人称帧，评估位置和完整 forward 方向。
-- `top_down`：目标图是静态俯视地图，绿色 Start 和箭头、橙色 Target 和箭头；评估位置和水平 heading，忽略俯仰与 roll。
+- `top_down`：现有目标图是静态俯视地图，橙色星标和箭头标记目标位置与水平朝向。评估位置和水平 heading。
 
-未来用户打算利用原视频相机轨迹生成可学习的导航轨迹，再 SFT 小模型，特别是 Qwen3.5-9B。**尚未实施 SFT 轨迹导出或训练。**
+两种任务的交互观测均来自当前相机的第一视角。原视频参考路线用于生成训练样本。
 
 ## 3. 环境、实际入口和代码职责
 
@@ -60,13 +71,19 @@ SpaceExp/
 │   ├── renderer.py             # 点云/网格、相机、地面、运动
 │   ├── boundary.py             # 外边界及高度限制
 │   └── trajectory.py           # 俯视背景和轨迹图
+├── sft/
+│   ├── dataset/navigation.py  # 选择目标与观测，构建整轨迹对话
+│   ├── training/              # 参数、collator 和 Trainer 入口
+│   ├── utils/qwen.py          # Qwen 对话编码和监督标签
+│   ├── configs/zero3.json
+│   └── scripts/train.sh
 └── backup/
     ├── main_agent.py
     ├── main_env.py
     └── generate_top_down_views.py
 ```
 
-**交接时根目录没有 `main_agent.py`、`main_env.py`、`generate_top_down_views.py`；它们在 `backup/`。** README 中仍有旧入口说明。不要擅自搬回。备份脚本若要运行，应先检查相对导入和路径是否适合当前位置。
+`main_agent.py`、`main_env.py` 和 `generate_top_down_views.py` 位于 `backup/`。日常评估使用根目录的两个导航入口。
 
 原 `agent/navigation.py` 先移到根目录，之后按用户要求彻底拆除：
 
@@ -76,8 +93,8 @@ SpaceExp/
 
 最近检查到的配置（用户可能继续修改，以实际顶部配置为准）：
 
-- `main_nav.py`：`MODEL='qwen3.8-flash-next'`，`GOAL_MODE='both'`；读取 `outputs/sub_benchmark_test.json`，固定随机种子 42 抽一对，同一对的两个模式分别新建环境执行。
-- `main_nav_batch.py`：`MODEL='gpt-6.1-terra'`，`GOAL_MODE='top_down'`，同样读取 subset，`RESUME_DIR=None`。
+- `main_nav.py` 使用 `MODEL='qwen3.8-flash-next'` 和 `GOAL_MODE='both'`。从 `outputs/sub_benchmark_test.json` 抽一对，同一对的两个模式分别新建环境执行。
+- `main_nav_batch.py` 使用 `MODEL='qwen3.5-9b'` 和 `GOAL_MODE='both'`，同样读取 subset，`RESUME_DIR=None`。
 - 两者 `max_steps=50`、图片预算 7、`preserve_prompt_images=True`、`verbose=True`。
 
 ## 4. 模型、历史和工具
@@ -91,7 +108,7 @@ SpaceExp/
 
 每个模型自己的 `MODEL_GENERATION_CONFIGS[model]['server_config']` 包含地址和 timeout；不再使用全局 `MODEL_SERVER_CONFIG`。`create_model(model, model_config)` 只有两个参数。
 
-常用本地端口：Qwen3.8 8000、Qwen3.5 8001、GLM 8002、DeepSeek 8003。不要假定当前服务仍在运行。
+常用本地端口为 Qwen3.8 8000、Qwen3.5 8001、GLM 8002、DeepSeek 8003。vLLM 0.34.0 启动命令在 [README](README.md#vllm-0340-启动命令)。本地工具环境可以检查仓库配置和日志，宿主服务的启动状态需另行核对。
 
 本地 `conversation.json` 保留图片路径，发送请求时才转成 base64。GPT 使用 `store=False`，本地保存并回传 `response_items` 中的加密推理状态，另存可读 reasoning summary；不依赖 `previous_response_id`。
 
@@ -99,7 +116,7 @@ SpaceExp/
 
 当前工具开关都在各入口的 `TOOL_CONFIG`。默认开放 observe、finish_task、reset、前进及四种转向；后退、左右平移、垂直移动、top-down 观察工具目前关闭，但实现可选。
 
-- `camera_action(key, magnitude)`：默认 move 0.3 米，turn 15 度，幅度必须正且有限。
+- `camera_actions(actions)` 是当前唯一动作工具，由 `enable_actions` 控制。列表接收一项或多项原子动作，依序执行后返回一张第一视角图和逐项状态。受阻项保持原位，后续动作继续执行。默认 move 0.3 米、turn 15 度。旧清单的 `camera_action` 会在 SFT loader 和渲染回放中转成单项列表。
 - 水平移动按相机的水平 heading，俯仰不会让 forward 穿入地面；yaw 绕 scene up，pitch 保留 heading；没有 roll action。
 - `camera_reset` 回 initial 完整位姿，不清除历史和步数；轨迹图不连接 reset 的瞬移线。
 - `finish_task(status, reason)` 标记 terminal，立即结束 loop；其 status 是模型自报，不是独立指标。
@@ -122,13 +139,14 @@ SpaceExp/
 - 导航入口使用 **`DATA_ROOT / goal_image`**，不要改成相对于 benchmark JSON 的 `../../../data/...`。
 - `preview` 相对于 benchmark JSON 所在目录。
 - 俯视目标图位于 `/data4/haibo/data/3D_Env/top_down_goals/<dataset>/<scene>/<pair_id>.png`。
+- SFT 的真实观测 `frame_path` 相对于场景目录。Blender 观测分别放在 `DATA_ROOT/train_traj_real_multi_step_renders` 和 `DATA_ROOT/train_traj_sim_single_step_renders`，`observation_root` 指向对应的渲染目录。Loader 兼容路径里自带的渲染目录名前缀。
 
 `generate_benchmark/generate_benchmark.py` 当前读取 `DATA_ROOT/'train.json'`，输出 `outputs/benchmark_train.json` 和训练预览。一次生成 first-person/top-down 两种任务，不再有独立的 `generate_top_down_goals.py` 或 `view_filter.py`。
 
 核心选择规则：
 
 - 每场景最多 6 对，软配额 near/medium/far 2/2/2，不强制凑齐；每对展开为两个任务，最多 12 条记录。
-- 严格 `initial_frame_index < target_frame_index`，因为原视频中间轨迹将来要用作训练示范。
+- 严格 `initial_frame_index < target_frame_index`，沿原视频时间顺序提取中间帧作为参考路线。
 - 同一 initial 最多用于一对，同一 target 最多用一次；两种角色分别计算复用。
 - 图片传统结构筛选（边缘、角点、4×4 覆盖、对比度等），只允许 Keep 作为端点；中间帧不丢弃。
 - 按位置、朝向、pitch、高度分组去重，再软性增加端点分散度和降低路线网格重叠。
@@ -154,17 +172,15 @@ SpaceExp/
 - 边界是点云外轮廓的二维网格，内缩 0.15 米；填充内部孔洞，保留外部凹口。高度限制默认离地 0.15..2.5 米。
 - **没有完整的内部墙体/家具碰撞检测，且动作幅度没有固定上限。** 不能把当前指标等同于真实避障导航或把少轮数等同于最短安全路线。
 
-纯俯视图脚本目前在 `backup/generate_top_down_views.py`，输出 `/data4/haibo/data/3D_Env/top_down_views/<dataset>/<scene>.png`：960×960、4 samples、1.8 米屋顶裁剪；无箭头、轨迹、轴、图例或边界线，默认覆盖。
-
-已生成 5465 张：ScanNet 1513、ARKitScenes 3046、ScanNet++ 906。三个 ARKit 场景 `42445635`、`42898977`、`42899235` 的 camera-up 不一致导致失败；它们已从 train/test manifest 删除，但原场景文件夹仍在，因此遍历目录时仍会失败。不要盲目放宽地面方向检查或重新全量跑图。
+`backup/generate_top_down_views.py` 读取完整 train/test benchmark，按场景复用俯视背景，覆盖 `/data4/haibo/data/3D_Env/top_down_goals/<dataset>/<scene>/<pair_id>.png`。当前版式是 960×960、橙色目标星标与水平箭头、左上角英文图例，无白边和坐标轴。历史的 `top_down_views/` 是按场景保存的俯视背景。
 
 曾发生 Blender 300 秒超时，发生在首次模型调用之前。日志一度为空或停在渲染采样完成后；同场景独立测试原参数约 11–12 秒可完成。曾观察到内存等待，与后台 DeepSeek 加载可能有关，**未证实具体根因，未据此修改生产代码**。
 
 DeepSeek 本地 checkpoint 48 shards 合计约 475.25 GiB，其中 Engram 表及 scales 约 188.833 GiB。CPU offload 会使用主机内存。vLLM 当时环境版本 0.30.0；进度条 48/48 可能先完成权重遍历，之后才真正复制/处理权重。当前工具隔离环境看不到宿主机 GPU/进程，不能将工具内 `nvidia-smi` 失败视为宿主机 GPU 故障。
 
-## 7. 四模型批次与固定评估规则
+## 7. 评估规则与历史四模型批次
 
-所有路径以下均以 `/data4/haibo/code/SpaceExp/outputs/` 为前缀：
+以下旧批次在 `outputs/performance_archive/pre_rerun_20261203/raw/` 中有独立副本。
 
 | Model | Batch Directory |
 |---|---|
@@ -181,39 +197,23 @@ DeepSeek 本地 checkpoint 48 shards 合计约 475.25 GiB，其中 Engram 表及
 2. 位置：`norm(final.position - target.position) <= 0.5`，完整三维距离。
 3. First-person：归一化 forward 的夹角 <=30°，不比较完整 SO(3) roll。
 4. Top-down：将保存的 `final.heading` 和 target.forward 投影到 scene_up 的地面平面，再比较夹角 <=30°。**用保存的 heading，避免镜头接近垂直时投影 forward 不稳定。**
-5. `max_steps`、`error`、`interrupted` 终止计失败。模型自报的 success/failure 不是几何指标。
-6. Steps 数 assistant/model 调用轮次，包含 finish_task，不含初始观察；生成截断/API 连接失败且未保存 assistant 的尝试要再加 1。
+5. 要求 `termination='finish_task'`，按最终位姿判定几何成功。模型自报状态另记在 `summary.json`。
+6. 当前表的 Steps 统计 `conversation.json` 里已保存的 assistant 轮次，包括模型主动调用的观察和 `finish_task`。Actions 从 `trajectory.json` 逐项统计移动和转向，包含受阻记录。历史 32 行表曾将未保存 assistant 消息的失败调用补计一步，附录保留当时的数值。
 
 不要混用旧的仅按位姿达标的计数：Flash-Next first-person 有一条 `42446167_0002` 在第 50 轮最终位姿达标但因 max_steps 终止，**正式表记失败，因此是 14/120（11.67%），不是 15/120（12.50%）**。
 
 Terra top-down 的 120/120 已独立读取源场景 `cameras.json` 和保存的 trajectory 复核，最差位置误差约 0.415 米、最差 heading 误差约 7.07°。不是只相信 summary 自报。110/120 条只前进一次，没有 reset；解读需结合前述无内部碰撞和大幅度动作的设置。
 
-## 8. 记住这份 32 行完整分组表
+## 8. 历史四模型完整分组表
 
-用户希望以后反复展示的是：
-
-`/data4/haibo/code/SpaceExp/outputs/navigation_four_models_both_0.5m_30deg_combined.md`
-
-它是一张单表，列为 Model、Goal Type、Category、Success / Total、Success Rate、Mean Position Error (m)、Mean Direction Error (°)、Avg. Steps、Avg. Steps (Success)。按 first-person/top-down、Overall/Near/Medium/Far、四个模型展开为 **32 行**。每子类的所有误差、步数均独立统计，不只是 Overall。
-
-其他正式分析产物（同目录、前缀 `navigation_four_models_both_0.5m_30deg`）：
-
-- `.json`：完整数值、960 条逐任务指标、来源 SHA256 和统计口径。
-- `.csv`：32 行分组统计。
-- `.tasks.csv`：960 条逐任务数据，含 distance_group。
-- `.md`：原两张分模态长表及诊断说明。
-- `.png`、`.svg`：成功率和平均步数图。
-
-旧的 `navigation_three_models_both_*`、`navigation_qwen9b_flash_terra_both_*` 是不同模型组合的中间报告；展示最新四模型表请用上述固定 combined 版本。
-
-附录保存了相同 32 行数值，供此文单独阅读时使用。不要静默切换成功判据或覆盖这份固定结果。
+附录保存了原 `navigation_four_models_both_0.5m_30deg_combined.md` 中的 32 行。按 First-person / Top-down 和 Overall、Near、Medium、Far 展开，子类的误差和步数分别统计。当前 `outputs/` 中未找到原合并报告，旧结果可直接查阅附录。
 
 ## 9. Terra 合并目录已完成完全隔离
 
 该 both 批次来自两个已完成的独立运行：
 
 - first-person：`outputs/old/nav_batch_gpt-6.1-terra_20261108_124742_523625`
-- top-down：`outputs/nav_batch_gpt-6.1-terra_top_down_20261115_114818_848481`
+- top-down：`outputs/old/nav_batch_gpt-6.1-terra_top_down_20261115_114818_848481`
 
 合并后按同一 pair 的 first-person/top-down 相邻排序，补齐 `goal_type`、`pair_id`、`direction_metric`，保留真实结果、相机参数、每条任务原始 prompt 和来源信息。
 
@@ -250,13 +250,16 @@ Terra top-down 的 120/120 已独立读取源场景 `cameras.json` 和保存的 
 
 官方参考：https://docs.gsplat.studio/main/examples/colmap.html 、https://docs.nerf.studio/nerfology/methods/splat.html 、https://github.com/hbb1/2d-gaussian-splatting 。实际实施前重新核对版本。
 
-## 11. 当前待办和安全继续方式
+## 11. 待核对的结果
 
-本次用户要求是写交接文档，其他最近任务已经完成。**没有授权继续安装 GS、训练、重跑 benchmark 或改动配额。** 新 session 应等待用户新的具体指示。
+- 12 月 5 日和 7 日的 Qwen3.5-9B 批次有不同的工具配置。若后续需要量化微调本身的收益，使用同一个动作工具配置评估基座与微调权重，并记录实际加载的权重路径。
 
-工作区有用户的未提交修改和移动（包括 `.gitignore`、README、入口、生成器、backup）。请先 `git status`，不要自动恢复。分析脚本有些只在 `/tmp/spaceexp-*.py`，不要依赖它们一定仍存在；正式结果以 outputs 中保存的 JSON/CSV/MD 为准。
+### 已确认的 ms-swift RL 方案
 
-现有 mock 检查覆盖了三种 GOAL_MODE、任务隔离、目标图路径、步数耗尽、正常终止、异常续跑及中断恢复。此前检查未额外调用付费模型。后续只验证本次改动所需内容，避免无关的全量运行。
+- 在 `rl/` 下接入 ms-swift 的多轮 GRPO，初始策略使用 Qwen3.5-9B SFT 导出权重。`prepare_data.py` 将 `benchmark_rl_train_traj_multi_step.json` 的 4,598 条轨迹转换成任务 JSONL，供 First-person 和 Top-down rollout 使用。参考动作清单可供回放检查，训练动作由策略在线生成。
+- `navigation_env.py` 复用 `CameraClient` 和相机工具，每个 rollout 使用独立相机状态。每次执行一组 `camera_actions`，返回一张当前第一视角图。`swift_plugin.py` 注册 `MultiTurnScheduler` 和位姿奖励，`scripts/train.sh` 配置权重、数据和训练参数。
+- 第一版奖励沿用评估标准。以 `finish_task` 终止，最终三维位置误差不超过 0.5 m、方向误差不超过 30° 时给 1 分，其余给 0 分。First-person 计算完整视线夹角，Top-down 计算水平朝向夹角。
+- 先用同一任务跑两条独立 rollout，检查状态隔离、图片顺序和奖励，再验证一次 GRPO 更新。第一版保留完整交互历史。目前已确认方案，实施暂停。
 
 ## Appendix: saved 32-row result table
 

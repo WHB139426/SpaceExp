@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Protocol
+from typing import Callable, Literal, Protocol
 
 
 Message = dict[str, object]
@@ -16,6 +16,7 @@ class ModelInput:
     tools: list[dict[str, object]]
     chat_template_kwargs: dict[str, object] = field(default_factory=dict)
     instructions: str = ""
+    tool_choice: Literal['none', 'auto'] = 'none'
 
 
 class Model(Protocol):
