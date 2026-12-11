@@ -23,7 +23,7 @@ GOAL_MODE = 'both'  # 'first_person', 'top_down', or 'both'.
 OUTPUT_DIR = Path(__file__).resolve().parent / 'outputs'
 RESUME_DIR = None  # Set to a previous nav_batch_* directory to continue it.
 
-MODEL = "deepseek-v4.1-flash-openrouter"
+MODEL = "muse-glimmer-30b"
 
 MODEL_GENERATION_CONFIGS = {
     "nemotron-3.5-super-vl": {
@@ -47,7 +47,7 @@ MODEL_GENERATION_CONFIGS = {
         "temperature": 1.0,
         "top_p": 0.95,
         "top_k": 64,
-        "reasoning_strength": "high",  # "low", "medium", "high", "xhigh"
+        "reasoning_strength": "medium",  # "low", "medium", "high", "xhigh"
     },
     "glm-5.3-flash": {
         "server_config": {
@@ -82,7 +82,7 @@ MODEL_GENERATION_CONFIGS = {
         "max_tokens": 16 * 1024,
         "temperature": 1.0,
         "top_p": 1.0,
-        "reasoning_effort": "high", # low=25, high=50, xhigh=75, max=100; accepts 1..100.
+        "reasoning_effort": "max", # low=25, high=50, xhigh=75, max=100; accepts 1..100.
     },
     "glm-5.3-flash-openrouter": {
         "api_model": "z-ai/glm-5.3-flash",
@@ -94,7 +94,7 @@ MODEL_GENERATION_CONFIGS = {
         "max_tokens": 16 * 1024,
         "temperature": 1.0,
         "top_p": 0.95,
-        "reasoning_effort": "high", # "low", "high", "max"
+        "reasoning_effort": "max", # "low", "high", "max"
     },
     "kimi-k3.1-pro-openrouter": {
         "api_model": "moonshotai/kimi-k3.1-pro",
@@ -106,7 +106,7 @@ MODEL_GENERATION_CONFIGS = {
         "max_tokens": 16 * 1024,
         "temperature": 1.0,
         "top_p": 0.95,
-        "reasoning_effort": "high", # "low", "high", "max"
+        "reasoning_effort": "max", # "low", "high", "max"
     },
     "hy4-flash-openrouter": {
         "api_model": "tencent/hy4-flash",
@@ -141,7 +141,7 @@ MODEL_GENERATION_CONFIGS = {
         "top_p": 0.95,
         "top_k": 20,
         "enable_thinking": True,
-        "reasoning_effort": "medium",  # "low", "medium", "xhigh"
+        "reasoning_effort": "xhigh",  # "low", "medium", "xhigh"
         "preserve_thinking": True,
     },
     "qwen3.8-flash-next": {

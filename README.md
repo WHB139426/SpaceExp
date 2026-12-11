@@ -2,18 +2,24 @@
 
 SpaceExp 在 ARKitScenes、ScanNet 和 ScanNet++ 的点云重建场景中运行图像目标导航。Agent 根据起点和目标参考图调用相机工具，Blender 按请求返回第一视角观察。目标可以是第一视角帧或俯视地图，`camera_actions` 接收单项或多项动作。
 
-两套训练轨迹各包含 22,437 对相同的起终点。Multi-step 数据支持第一视角和俯视目标，已按场景拆为 17,839 条 SFT 轨迹和 4,598 条 RL 轨迹。Qwen3.5-9B 的 `multi_step + render + mixed` 训练已完成 1,115 步并导出权重。最新提交的微调评估结果为 First-person 48/120、Top-down 35/120。
+两套训练轨迹各包含 22,437 对相同的起终点。Multi-step 数据支持第一视角和俯视目标，已按场景拆为 17,839 条 SFT 轨迹和 4,598 条 RL 轨迹。Qwen3.5-9B 的 `multi_step + render + mixed` 训练已完成 1,115 步并导出权重，评测成功数为 First-person 48/120、Top-down 35/120。多轮 GRPO 的环境已安装，导航 rollout 和训练接入待实现。项目进度与交接细节见 [handoff.md](handoff.md)。
+
+| Purpose | Conda Environment | Dependencies |
+|---|---|---|
+| 导航、数据生成与 SFT | `spatial_agent` | [requirements.txt](requirements.txt) |
+| 本地评测模型服务 | `vllm` | [vLLM 0.34.0 启动命令](#vllm-0340-启动命令) |
+| 多轮 GRPO | `space_rl` | [requirements-rl.txt](requirements-rl.txt) |
 
 ## 运行导航
 
-在项目根目录运行导航入口。`main_nav.py` 随机选一组起终点，`main_nav_batch.py` 遍历所选目标类型的全部任务。两个入口当前都读取 `outputs/sub_benchmark_test.json`，默认 `GOAL_MODE = 'both'`。在对应文件顶部配置 `MODEL`、`GOAL_MODE`、`BENCHMARK_JSON` 和 `DATA_ROOT`。`MODEL_GENERATION_CONFIGS[MODEL]` 包含生成参数及服务地址，`AGENT_CONFIG` 控制步数和历史图片预算，`SCENE_CONFIG` 配置 Blender 路径及渲染参数。
+在项目根目录激活 `spatial_agent` 后运行导航入口。`main_nav.py` 随机选一组起终点，`main_nav_batch.py` 遍历所选目标类型的全部任务。两个入口当前都读取 `outputs/sub_benchmark_test.json`，默认 `GOAL_MODE = 'both'`。在对应文件顶部配置 `MODEL`、`GOAL_MODE`、`BENCHMARK_JSON` 和 `DATA_ROOT`。`MODEL_GENERATION_CONFIGS[MODEL]` 包含生成参数及服务地址，`AGENT_CONFIG` 控制步数和历史图片预算，`SCENE_CONFIG` 配置 Blender 路径及渲染参数。
 
 ```bash
 python main_nav.py
 python main_nav_batch.py
 ```
 
-`main_nav.py` 当前选择 Qwen3.8-Flash-Next，`main_nav_batch.py` 当前选择 Qwen3.5-9B。运行前启动对应的本地 vLLM 服务。选择 GPT 时设置 `OPENAI_API_KEY`。GPT 使用 Responses API，Qwen、GLM 和 DeepSeek 使用本地 vLLM Chat Completions。各模型的 backend 和 protocol 在 `agent/protocols/__init__.py` 注册，导航入口共用 `agent.models.create_model`、相机工具和 agent loop。`verbose=True` 打印每轮工具调用、可用的推理摘要和 token usage。
+`main_nav.py` 当前选择 Qwen3.8-Flash-Next（上限 50 轮），`main_nav_batch.py` 当前选择 Muse-Glimmer-30B（上限 30 轮）。两者的历史图片预算均为 7 张。选择本地模型时先启动对应的 vLLM 服务。选择 GPT 时设置 `OPENAI_API_KEY`，通过 Responses API 调用。各模型的 backend 和 protocol 在 `agent/protocols/__init__.py` 注册。`verbose=True` 打印每轮工具调用、可用推理摘要和 token usage。分析历史批次时，以该批次的 `run.json` 为准。
 
 GLM 和 DeepSeek 的推理配置及工具协议参考 `../AgentHarness/protocols/`，仅迁入模型协议，共用现有相机工具、图像历史管理和 agent loop。
 在对应导航入口选择 `MODEL`，通过该模型的 `server_config` 配置服务。
@@ -26,6 +32,17 @@ GLM 和 DeepSeek 的推理配置及工具协议参考 `../AgentHarness/protocols
 GLM 和 DeepSeek 的 `max_tokens` 默认均为 `16 * 1024`，可在各入口单独调整。
 GLM 默认 `preserve_thinking=True`，协议传递 `clear_thinking=False`；DeepSeek 按原仓库使用
 `thinking_mode="thinking"`，输出应包含结束推理的 `</think>`。它们的 `reasoning_effort` 含义与 Qwen/GPT 不同，分别配置。
+
+`main_nav_batch.py` 也支持通过 OpenRouter 调用下列模型。设置 `OPENROUTER_API_KEY` 后，在入口选择 `MODEL`。
+
+| Model | `MODEL` | OpenRouter Model ID |
+|---|---|---|
+| DeepSeek V4.1 Flash 1017 | `deepseek-v4.1-flash-openrouter` | `deepseek/deepseek-v4.1-flash-1017` |
+| GLM 5.3 Flash | `glm-5.3-flash-openrouter` | `z-ai/glm-5.3-flash` |
+| Kimi K3.1 Pro | `kimi-k3.1-pro-openrouter` | `moonshotai/kimi-k3.1-pro` |
+| HY4 Flash | `hy4-flash-openrouter` | `tencent/hy4-flash` |
+
+[OpenRouterBackend](agent/backend.py) 将代码中的 `reasoning_effort` 放到请求的 `reasoning.effort`。当前批量配置按价格排序 provider，backend 设置 `require_parameters=True`。比较历史结果时，同时核对推理档位、路由规则、轮数上限和工具配置。
 
 GPT 使用 `store=False`，每轮由本地重传历史。每个 assistant 消息的 `response_items` 保存原始工具调用、消息 phase 和加密推理状态，供下一轮回传。`conversation.json` 也保存 `reasoning_summary`、`usage` 和 `response_id`。导航保留起点和目标参考图，将超出历史图片预算的较旧观察替换成文本。
 
@@ -183,27 +200,41 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 | Model | Reasoning Effort | Goal Type | Overall Success | Near | Medium | Far | Avg. Position Error | Avg. Direction Error | Avg. Steps | Avg. Steps (Success) | Avg. Actions |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Qwen3.5-9B (SFT) | Off | First-person | 40.00% (48/120) | 47.50% (19/40) | 35.00% (14/40) | 37.50% (15/40) | 0.92 m | 31.36° | 12.13 | 12.08 | 40.50 |
-| Qwen3.8-Flash-Next | Medium | First-person | 17.50% (21/120) | 27.50% (11/40) | 15.00% (6/40) | 10.00% (4/40) | 1.36 m | 38.65° | 22.58 | 16.10 | 40.69 |
-| GLM 5.3 Flash (OpenRouter) | Low | First-person | 17.50% (21/120) | 30.00% (12/40) | 17.50% (7/40) | 5.00% (2/40) | 1.44 m | 46.22° | 21.48 | 12.05 | 42.44 |
-| Qwen3.8-Flash-Next | Low | First-person | 9.17% (11/120) | 12.50% (5/40) | 12.50% (5/40) | 2.50% (1/40) | 1.42 m | 43.95° | 12.49 | 9.82 | 18.47 |
-| Qwen3.8-27B | Medium | First-person | 9.17% (11/120) | 15.00% (6/40) | 10.00% (4/40) | 2.50% (1/40) | 1.47 m | 48.85° | 22.83 | 16.27 | 27.98 |
-| Muse-Glimmer-30B | Low | First-person | 6.67% (8/120) | 15.00% (6/40) | 2.50% (1/40) | 2.50% (1/40) | 1.70 m | 58.96° | 15.83 | 12.38 | 17.17 |
-| Nemotron 3.5 Super VL | Medium | First-person | 5.83% (7/120) | 10.00% (4/40) | 0.00% (0/40) | 7.50% (3/40) | 1.83 m | 67.11° | 28.53 | 14.43 | 17.57 |
-| Qwen3.5-9B | Off | First-person | 2.50% (3/120) | 5.00% (2/40) | 2.50% (1/40) | 0.00% (0/40) | 1.87 m | 61.09° | 20.63 | 10.00 | 28.23 |
 | Qwen3.5-9B (SFT) | Off | Top-down | 29.17% (35/120) | 37.50% (15/40) | 35.00% (14/40) | 15.00% (6/40) | 1.05 m | 44.98° | 8.88 | 8.23 | 27.50 |
-| Qwen3.8-Flash-Next | Medium | Top-down | 6.67% (8/120) | 7.50% (3/40) | 7.50% (3/40) | 5.00% (2/40) | 1.55 m | 57.47° | 20.24 | 22.75 | 34.76 |
-| GLM 5.3 Flash (OpenRouter) | Low | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.54 m | 70.40° | 19.28 | 17.00 | 33.87 |
-| Qwen3.8-27B | Medium | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.74 m | 75.62° | 32.96 | 30.25 | 38.33 |
-| Nemotron 3.5 Super VL | Medium | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.89 m | 86.68° | 32.89 | 22.00 | 14.35 |
-| Qwen3.8-Flash-Next | Low | Top-down | 2.50% (3/120) | 2.50% (1/40) | 5.00% (2/40) | 0.00% (0/40) | 1.56 m | 61.03° | 11.80 | 9.33 | 16.51 |
-| Muse-Glimmer-30B | Low | Top-down | 2.50% (3/120) | 2.50% (1/40) | 2.50% (1/40) | 2.50% (1/40) | 1.75 m | 83.57° | 12.90 | 9.33 | 13.53 |
+| Qwen3.5-9B | Off | First-person | 2.50% (3/120) | 5.00% (2/40) | 2.50% (1/40) | 0.00% (0/40) | 1.87 m | 61.09° | 20.63 | 10.00 | 28.23 |
 | Qwen3.5-9B | Off | Top-down | 0.00% (0/120) | 0.00% (0/40) | 0.00% (0/40) | 0.00% (0/40) | 1.99 m | 82.38° | 14.21 | — | 14.78 |
+| Qwen3.8-Flash-Next | Low | First-person | 9.17% (11/120) | 12.50% (5/40) | 12.50% (5/40) | 2.50% (1/40) | 1.42 m | 43.95° | 12.49 | 9.82 | 18.47 |
+| Qwen3.8-Flash-Next | Low | Top-down | 2.50% (3/120) | 2.50% (1/40) | 5.00% (2/40) | 0.00% (0/40) | 1.56 m | 61.03° | 11.80 | 9.33 | 16.51 |
+| Qwen3.8-Flash-Next | Medium | First-person | 17.50% (21/120) | 27.50% (11/40) | 15.00% (6/40) | 10.00% (4/40) | 1.36 m | 38.65° | 22.58 | 16.10 | 40.69 |
+| Qwen3.8-Flash-Next | Medium | Top-down | 6.67% (8/120) | 7.50% (3/40) | 7.50% (3/40) | 5.00% (2/40) | 1.55 m | 57.47° | 20.24 | 22.75 | 34.76 |
+| Qwen3.8-Flash-Next | XHigh | First-person | 17.50% (21/120) | 27.50% (11/40) | 17.50% (7/40) | 7.50% (3/40) | 1.38 m | 39.54° | 21.65 | 17.33 | 36.61 |
+| Qwen3.8-Flash-Next | XHigh | Top-down | 4.17% (5/120) | 2.50% (1/40) | 10.00% (4/40) | 0.00% (0/40) | 1.37 m | 65.13° | 17.84 | 17.60 | 27.47 |
+| GLM 5.3 Flash (OpenRouter) | Low | First-person | 17.50% (21/120) | 30.00% (12/40) | 17.50% (7/40) | 5.00% (2/40) | 1.44 m | 46.22° | 21.48 | 12.05 | 42.44 |
+| GLM 5.3 Flash (OpenRouter) | Low | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.54 m | 70.40° | 19.28 | 17.00 | 33.87 |
+| DeepSeek V4.1 Flash 1017 (OpenRouter) | Low | First-person | 12.50% (15/120) | 17.50% (7/40) | 15.00% (6/40) | 5.00% (2/40) | 1.42 m | 52.70° | 25.46 | 18.73 | 39.33 |
+| DeepSeek V4.1 Flash 1017 (OpenRouter) | Low | Top-down | 5.00% (6/120) | 5.00% (2/40) | 10.00% (4/40) | 0.00% (0/40) | 1.21 m | 68.89° | 22.44 | 21.83 | 29.77 |
+| Qwen3.8-27B | Low | First-person | 10.83% (13/120) | 22.50% (9/40) | 7.50% (3/40) | 2.50% (1/40) | 1.52 m | 49.38° | 19.62 | 14.92 | 25.27 |
+| Qwen3.8-27B | Low | Top-down | 0.00% (0/120) | 0.00% (0/40) | 0.00% (0/40) | 0.00% (0/40) | 1.82 m | 88.47° | 23.54 | — | 29.75 |
+| Qwen3.8-27B | Medium | First-person | 9.17% (11/120) | 15.00% (6/40) | 10.00% (4/40) | 2.50% (1/40) | 1.47 m | 48.85° | 22.83 | 16.27 | 27.98 |
+| Qwen3.8-27B | Medium | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.74 m | 75.62° | 32.96 | 30.25 | 38.33 |
+| Qwen3.8-27B | XHigh | First-person | 22.50% (27/120) | 27.50% (11/40) | 30.00% (12/40) | 10.00% (4/40) | 1.38 m | 40.19° | 21.58 | 15.07 | 34.46 |
+| Qwen3.8-27B | XHigh | Top-down | 4.17% (5/120) | 5.00% (2/40) | 2.50% (1/40) | 5.00% (2/40) | 1.39 m | 69.03° | 17.60 | 9.80 | 24.48 |
+| Muse-Glimmer-30B | Low (50 turns) | First-person | 6.67% (8/120) | 15.00% (6/40) | 2.50% (1/40) | 2.50% (1/40) | 1.70 m | 58.96° | 15.83 | 12.38 | 17.17 |
+| Muse-Glimmer-30B | Low (50 turns) | Top-down | 2.50% (3/120) | 2.50% (1/40) | 2.50% (1/40) | 2.50% (1/40) | 1.75 m | 83.57° | 12.90 | 9.33 | 13.53 |
+| Nemotron 3.5 Super VL | Medium | First-person | 5.83% (7/120) | 10.00% (4/40) | 0.00% (0/40) | 7.50% (3/40) | 1.83 m | 67.11° | 28.53 | 14.43 | 17.57 |
+| Nemotron 3.5 Super VL | Medium | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.89 m | 86.68° | 32.89 | 22.00 | 14.35 |
 
 12 月 3–5 日的三组批次同时开放 `camera_action` 和 `camera_actions`。12 月 7 日的微调批次只开放统一后的 `camera_actions`，其中 2,040 次调用均包含 4 个动作。该批次以 `finish_task(success)` 结束全部 240 条任务，客观判定成功 83 条。批次记录保存服务名和地址，微调身份由用户确认，具体服务权重路径待核实。[Flash-Next 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261203_191953_888092/) · [27B 批次](outputs/nav_batch_qwen3.8-27b_both_20261204_104246_920833/) · [12-05 9B 批次](outputs/nav_batch_qwen3.5-9b_both_20261205_122336_665012/) · [12-07 9B SFT 批次](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/)
 
-Muse-Glimmer 和 Nemotron 两批使用同一份 benchmark 和统一后的 `camera_actions`。Muse-Glimmer 的 240 条任务均以 `finish_task` 结束。Nemotron 有 90 条达到 50 轮上限，另有 1 条 Top-down 任务触发输出 token 上限，均计入对应组的分母。[Muse-Glimmer 批次](outputs/nav_batch_muse-glimmer-30b_both_20261207_133323_139339/) · [Nemotron 批次](outputs/nav_batch_nemotron-3.5-super-vl_both_20261207_144337_898100/)
+Muse-Glimmer 和 Nemotron 使用同一份 benchmark 和统一后的 `camera_actions`。12 月 7 日的 Muse-Glimmer Low 批次上限为 50 轮，240 条任务均以 `finish_task` 结束。Nemotron 有 90 条达到 50 轮上限，另有 1 条 Top-down 任务触发输出 token 上限，均计入对应组的分母。[Muse-Glimmer Low 50 轮](outputs/nav_batch_muse-glimmer-30b_both_20261207_133323_139339/) · [Nemotron 批次](outputs/nav_batch_nemotron-3.5-super-vl_both_20261207_144337_898100/)
 
 12 月 7 日新增的 GLM 和 Flash-Next 批次均使用 `low` 推理档、30 轮上限和统一后的 `camera_actions`。此前的 Flash-Next 批次使用 `medium` 推理档、50 轮上限，并同时开放单动作和批量动作工具。GLM 有 6 条请求报错，First-person 2 条、Top-down 4 条，均计入各组分母。[GLM 批次](outputs/nav_batch_glm-5.3-flash-openrouter_both_20261207_171322_004588/) · [Flash-Next Low 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261207_222739_592859/)
+
+DeepSeek V4.1 Flash 1017 使用 OpenRouter 的 `low` 推理档和按价格排序的 provider 路由。17 条以错误终止，其中 First-person 4 条、Top-down 13 条，均计入对应组分母。15 条错误触及 16,384 个输出 token 的上限。12 月 8 日的 Flash-Next 使用 `xhigh` 推理档。两批均采用 30 轮上限和统一后的 `camera_actions`。[DeepSeek 批次](outputs/nav_batch_deepseek-v4.1-flash-openrouter_both_20261207_225407_827142/) · [Flash-Next XHigh 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261208_124720_219254/)
+
+12 月 9 日的 Qwen3.8-27B 使用 `low` 推理档、30 轮上限和统一后的 `camera_actions`。240 条均有结果，其中 First-person 43 条、Top-down 68 条达到轮数上限。此前的 `medium` 批次使用 50 轮上限，并同时开放单动作和批量动作工具。[27B Low 批次](outputs/nav_batch_qwen3.8-27b_both_20261209_093406_856913/) · [27B Medium 批次](outputs/nav_batch_qwen3.8-27b_both_20261204_104246_920833/)
+
+12 月 9 日的 Qwen3.8-27B `xhigh` 与 `low` 批次都使用 30 轮上限和统一后的 `camera_actions`。XHigh 批次的两条 Top-down 任务因触及 16,384 个输出 token 上限而终止，计入 Top-down 分母。[27B XHigh 批次](outputs/nav_batch_qwen3.8-27b_both_20261209_093527_533852/)
 
 历史批次和 First-person 对比表已归档。Terra 批量动作的历史 benchmark 共 120 条，其中 22 条遇到 API 限流，归档表按其余 98 条计算指标。[历史 First-person 表](outputs/performance_archive/pre_rerun_20261203/first_person_results.md)
 
@@ -280,6 +311,16 @@ bash sft/scripts/train.sh
 python sft/dataset/navigation.py --num-samples 1
 ```
 
+## 多轮 GRPO（计划）
+
+从 [Qwen3.5-9B SFT 导出权重](outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/) 开始，用 [RL 数据清单](outputs/benchmark_rl_train_traj_multi_step.json) 的 4,598 对起终点做在线训练。模型生成 `camera_actions`，Blender 返回动作执行后的一张第一视角图。采样服务计划由 `swift rollout` 启动，训练通过 `swift rlhf --rlhf_type grpo` 连接。
+
+混合目标训练中，`mix_ratio` 默认 0.5，表示选第一视角目标的概率。同组 rollout 共用一次目标选择，各自维护独立相机。调用 `finish_task` 后，位置误差 ≤ 0.5 m 得 0.5 分，方向误差 ≤ 30° 另得 0.5 分。俯视目标按水平朝向评分。
+
+用 `conda activate space_rl` 进入 RL 环境。已安装 Python 3.12、PyTorch `2.11.0+cu130`、ms-swift `4.6.2`、vLLM `0.23.0` 和 DeepSpeed `0.19.7`，通过 `pip check` 和 H200 基础 CUDA 运算验证。环境位于 `/home/hw139426/workspace/miniconda3/envs/space_rl`，激活后缓存和临时文件写入 `/data4/tmp/space_rl/`。依赖版本见 [requirements-rl.txt](requirements-rl.txt)。
+
+`rl/` 目前为空。实现后先验证同一任务的两条独立 rollout，再跑一次 GRPO 更新并验证权重同步。文件分工和验证步骤见 [RL 交接方案](handoff.md#11-下一步用-ms-swift-实现多轮-grpo)。
+
 ## vLLM 0.34.0 启动命令
 
 ### Qwen3.5-9B
@@ -316,7 +357,7 @@ Qwen3.5 的配置只传 `enable_thinking`；本地模板不读取 `reasoning_eff
 
 ### Muse-Glimmer-30B
 
-用 vLLM 0.34.0 在单张 H200 上加载本地 BF16 权重，服务地址为 `http://127.0.0.1:8004/v1`。工具调用由 vLLM 的 `muse_glimmer` 解析器转换成标准 Chat Completions `tool_calls`，SpaceExp 的 Muse 协议将它们交给现有相机工具。[官方部署配方](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B?hardware=h200)
+以下命令使用两张 H200 加载本地 BF16 权重，服务地址为 `http://127.0.0.1:8004/v1`。工具调用由 vLLM 的 `muse_glimmer` 解析器转换成标准 Chat Completions `tool_calls`，SpaceExp 的 Muse 协议将它们交给相机工具。[官方部署配方](https://recipes.vllm.ai/meta-models/Muse-Glimmer-30B?hardware=h200)
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 \
@@ -333,11 +374,11 @@ vllm serve /data4/haibo/weights/Muse-Glimmer-30B \
   --reasoning-parser muse_glimmer
 ```
 
-在 `main_nav.py` 或 `main_nav_batch.py` 选择 `MODEL = "muse-glimmer-30b"`。`reasoning_strength` 在两个入口的模型配置中设置，默认 `high`，也支持 `low`、`medium` 和 `xhigh`。每轮可调用一次 `camera_actions`，用一个列表传入多项动作。服务端的图片上限对应导航入口当前的 `max_conversation_images=7`。
+在 `main_nav.py` 或 `main_nav_batch.py` 选择 `MODEL = "muse-glimmer-30b"`。`reasoning_strength` 在各入口的模型配置中设置，可用 `low`、`medium`、`high` 和 `xhigh`。一次 `camera_actions` 可传入多项动作。导航入口的对话图片预算是 7 张，包含起点和目标图。服务端示例允许每个请求最多 100 张图片。
 
 ### Nemotron 3.5 Super VL NVFP4
 
-以下命令在两张 H200 上加载本地 NVFP4 权重，服务地址为 `http://127.0.0.1:8006/v1`。vLLM 使用 `qwen3_coder` 返回结构化相机调用，使用 `nemotron_v3` 分离推理文本。[官方部署配方](https://recipes.vllm.ai/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)
+以下命令在一张 H200 上加载本地 NVFP4 权重，服务地址为 `http://127.0.0.1:8006/v1`。vLLM 使用 `qwen3_coder` 返回结构化相机调用，使用 `nemotron_v3` 分离推理文本。[官方部署配方](https://recipes.vllm.ai/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)
 
 ```bash
 CUDA_VISIBLE_DEVICES=1 \
