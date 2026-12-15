@@ -6,8 +6,12 @@ from pathlib import Path
 import select
 import subprocess
 import sys
+from threading import Lock
 
 from .trajectory import draw_trajectory
+
+
+_TRAJECTORY_PLOT_LOCK = Lock()
 
 
 def reference_camera_state(frame, image):
@@ -30,7 +34,7 @@ def reference_camera_state(frame, image):
 
 
 class CameraClient:
-    def __init__(self, blender, config, output, *, timeout=300):
+    def __init__(self, blender, config, output, *, timeout=300, start_new_session=False):
         output = Path(output)
         output.mkdir(parents=True, exist_ok=True)
         self.log_path = output / 'render.log'
@@ -45,7 +49,7 @@ class CameraClient:
             with self.log_path.open('a') as log:
                 self.process = subprocess.Popen(
                     command, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
-                    text=True, encoding='utf-8', bufsize=1, pass_fds=(write_fd,),
+                    text=True, encoding='utf-8', bufsize=1, pass_fds=(write_fd,), start_new_session=start_new_session,
                 )
         except BaseException:
             os.close(read_fd)
@@ -105,7 +109,8 @@ class CameraClient:
         top_down = Path(metadata['top_down_image'])
         if not top_down.is_file():
             observations = json.loads((image.parent / 'trajectory.json').read_text())
-            draw_trajectory(metadata['top_down_frame'], observations, top_down)
+            with _TRAJECTORY_PLOT_LOCK:
+                draw_trajectory(metadata['top_down_frame'], observations, top_down)
         # Use the saved step image: top_down.png will be overwritten by later actions.
         return {'observation_id': record['observation_id'], 'image': str(top_down)}
 
@@ -117,7 +122,8 @@ class CameraClient:
         try:
             metadata = json.loads(Path(record['image']).with_suffix('.json').read_text())
             observations = json.loads((Path(record['image']).parent / 'trajectory.json').read_text())
-            draw_trajectory(metadata['top_down_frame'], observations, metadata['top_down_image'])
+            with _TRAJECTORY_PLOT_LOCK:
+                draw_trajectory(metadata['top_down_frame'], observations, metadata['top_down_image'])
         except Exception as error:
             # The action has completed. A local chart failure must not hide its observation.
             print(f'Local trajectory plot failed for {record["image"]}: {error}', file=sys.stderr)

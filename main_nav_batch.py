@@ -1,10 +1,12 @@
-"""Run every benchmark navigation task sequentially, checkpointing each result."""
+"""Run benchmark navigation tasks concurrently, checkpointing each result."""
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import datetime
 import json
 from pathlib import Path
 import shutil
+from threading import Event
 import time
 
 from tqdm import tqdm
@@ -22,6 +24,7 @@ BENCHMARK_JSON = Path(__file__).resolve().parent / 'outputs' / 'sub_benchmark_te
 GOAL_MODE = 'both'  # 'first_person', 'top_down', or 'both'.
 OUTPUT_DIR = Path(__file__).resolve().parent / 'outputs'
 RESUME_DIR = None  # Set to a previous nav_batch_* directory to continue it.
+MAX_CONCURRENT_TASKS = 4
 
 MODEL = "qwen3.5-9b"
 
@@ -380,7 +383,7 @@ def final_camera_state(output):
     )}
 
 
-def run_task(task, output, backend, protocol):
+def run_task(task, output, backend, protocol, stop_event):
     output.mkdir(parents=True, exist_ok=False)
     started = time.perf_counter()
     agent = None
@@ -389,6 +392,9 @@ def run_task(task, output, backend, protocol):
     goal_metadata = {'goal_type': task.get('goal_type', 'first_person'),
                      'pair_id': task.get('pair_id', task['id'])}
     try:
+        if stop_event.is_set():
+            raise KeyboardInterrupt
+        tqdm.write(f'Running {task["scene"]} / {task["id"]}')
         scene_dir = (Path(DATA_ROOT).expanduser() / task['scene']).resolve()
         task_data = {
             'benchmark_task': task, 'scene_dir': str(scene_dir),
@@ -425,7 +431,12 @@ def run_task(task, output, backend, protocol):
             {'type': 'image_url', 'image_url': {'url': str(goal_copy)}},
             {'type': 'text', 'text': f'</goal_view>\n{task_data["prompt"]}'},
         ]
-        with CameraClient(config['blender'], config, output, timeout=config['timeout']) as camera:
+        if stop_event.is_set():
+            raise KeyboardInterrupt
+        with CameraClient(config['blender'], config, output, timeout=config['timeout'],
+                          start_new_session=True) as camera:
+            if stop_event.is_set():
+                raise KeyboardInterrupt
             camera.observe()
             agent = Agent(
                 backend, protocol,
@@ -433,7 +444,7 @@ def run_task(task, output, backend, protocol):
                 system_prompt=SYSTEM_PROMPT, **AGENT_CONFIG,
                 conversation_path=output / 'conversation.json',
             )
-            agent.run(content)
+            agent.run(content, stop_requested=stop_event.is_set)
         result = agent.result
     except KeyboardInterrupt:
         result = {'status': None, 'reason': 'Navigation interrupted by the user.', 'termination': 'interrupted'}
@@ -481,6 +492,8 @@ def checkpoint(output, tasks, records):
 
 
 def main():
+    if type(MAX_CONCURRENT_TASKS) is not int or MAX_CONCURRENT_TASKS < 1:
+        raise ValueError('MAX_CONCURRENT_TASKS must be a positive integer')
     tasks = load_benchmark()
     settings = {
         'model': MODEL, 'goal_mode': GOAL_MODE,
@@ -494,7 +507,10 @@ def main():
     if RESUME_DIR is None:
         output = Path(OUTPUT_DIR).expanduser().resolve() / f'nav_batch_{MODEL}_{GOAL_MODE}_{datetime.now():%Y%m%d_%H%M%S_%f}'
         output.mkdir(parents=True, exist_ok=False)
-        write_json(output / 'run.json', {'benchmark': str(Path(BENCHMARK_JSON).resolve()), 'settings': settings})
+        write_json(output / 'run.json', {
+            'benchmark': str(Path(BENCHMARK_JSON).resolve()), 'settings': settings,
+            'max_concurrent_tasks': MAX_CONCURRENT_TASKS,
+        })
         write_json(output / 'benchmark.json', tasks)
     else:
         output = Path(RESUME_DIR).expanduser().resolve()
@@ -520,8 +536,10 @@ def main():
                 if 'target_camera' not in record:
                     task_data = json.loads((path.parent / 'task.json').read_text())
                     goal = task_data.get('goal_camera')
-                    target_image = task_data.get('target_view', task_data['goal_view'])
-                    record['target_camera'] = reference_camera_state(goal, target_image) if goal else None
+                    record['target_camera'] = None
+                    if goal:
+                        target_image = task_data.get('target_view') or task_data['goal_view']
+                        record['target_camera'] = reference_camera_state(goal, target_image)
                     write_json(path, record)
                 records[task_key(record)] = record
     summary = checkpoint(output, tasks, records)
@@ -531,28 +549,47 @@ def main():
         return 0
 
     backend = None
+    stop_event = Event()
+    task_outputs = {}
     try:
         backend, protocol = create_model(MODEL, MODEL_GENERATION_CONFIGS[MODEL])
-        with tqdm(total=len(tasks), initial=summary['finished'], desc='Navigation tasks', unit='task') as progress:
-            for task in tasks:
-                previous = records.get(task_key(task))
-                if previous is not None and previous['termination'] != 'interrupted':
-                    continue
-                task_output = (output / 'tasks' / task['scene']
-                               / f'{task["id"]}_{MODEL}_{datetime.now():%Y%m%d_%H%M%S_%f}')
-                tqdm.write(f'Running {task["scene"]} / {task["id"]}')
-                try:
-                    result = run_task(task, task_output, backend, protocol)
-                except KeyboardInterrupt:
-                    result_path = task_output / 'result.json'
-                    if result_path.is_file():
-                        records[task_key(task)] = json.loads(result_path.read_text())
-                    raise
-                records[task_key(task)] = result
-                summary = checkpoint(output, tasks, records)
-                progress.update(1)
-                tqdm.write(f'{task["id"]}: {result["status"] or "unreported"} ({result["termination"]})')
+        with (
+            ThreadPoolExecutor(max_workers=MAX_CONCURRENT_TASKS) as executor,
+            tqdm(total=len(tasks), initial=summary['finished'], desc='Navigation tasks', unit='task') as progress,
+        ):
+            futures = []
+            try:
+                for task in tasks:
+                    key = task_key(task)
+                    previous = records.get(key)
+                    if previous is not None and previous['termination'] != 'interrupted':
+                        continue
+                    task_output = (output / 'tasks' / task['scene']
+                                   / f'{task["id"]}_{MODEL}_{datetime.now():%Y%m%d_%H%M%S_%f}')
+                    task_outputs[key] = task_output
+                    futures.append(executor.submit(run_task, task, task_output, backend, protocol, stop_event))
+                for future in as_completed(futures):
+                    result = future.result()
+                    records[task_key(result)] = result
+                    summary = checkpoint(output, tasks, records)
+                    progress.update(1)
+                    tqdm.write(f'{result["id"]}: {result["status"] or "unreported"} ({result["termination"]})')
+            except BaseException:
+                stop_event.set()
+                active_futures = [future for future in futures if not future.cancel()]
+                # Drain running tasks before recovering their results and closing the backend.
+                while active_futures:
+                    try:
+                        wait(active_futures)
+                        break
+                    except KeyboardInterrupt:
+                        continue
+                raise
     except KeyboardInterrupt:
+        for key, task_output in task_outputs.items():
+            result_path = task_output / 'result.json'
+            if result_path.is_file():
+                records[key] = json.loads(result_path.read_text())
         checkpoint(output, tasks, records)
         print(f'Interrupted. Set RESUME_DIR to {str(output)!r} to continue.', flush=True)
         return 130

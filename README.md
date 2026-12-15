@@ -48,7 +48,7 @@ GPT 使用 `store=False`，每轮由本地重传历史。每个 assistant 消息
 
 起始帧和目标帧来自场景的 `frames/`，并在 `cameras.json` 中匹配相机记录。环境从起始帧的完整相机位姿启动，模型收到两张参考图和对应 `goal_type` 的英文提示。
 
-批量导航运行 `python main_nav_batch.py`。该入口在文件顶部独立维护模型、agent、工具、场景、提示词、`DATA_ROOT`、`BENCHMARK_JSON`、`OUTPUT_DIR` 和 `RESUME_DIR` 配置，不导入其他 main 文件。默认按 JSON 顺序运行全部任务，tqdm 显示整体进度。整个批次复用模型客户端；每条任务新建 Agent 和 Blender 环境，使用该条 initial/target 的相机参数，聊天、相机状态和轨迹相互独立。单条运行异常会记录为 `termination="error"` 并继续下一条；步数耗尽记为失败，`finish_task` 保留模型自报结果。配置或模型客户端初始化错误会直接报错。
+批量导航运行 `python main_nav_batch.py`。该入口在文件顶部配置模型、agent、工具、场景、提示词、`DATA_ROOT`、`BENCHMARK_JSON`、`OUTPUT_DIR` 和 `RESUME_DIR`。`MAX_CONCURRENT_TASKS` 控制同时运行的任务数，设为 1 时串行执行。整个批次复用模型客户端，每条任务新建 Agent 和 Blender 环境，独立维护对话、相机和轨迹。任务完成后立即保存批次汇总，`results.json` 按 benchmark 顺序排列。单条运行异常记录为 `termination="error"`，其他任务继续执行。步数耗尽记为失败，`finish_task` 保留模型自报结果。配置或模型客户端初始化错误会直接报错。
 
 批量输出结构如下，每条任务的输出内容与单任务入口一致：
 
@@ -177,7 +177,7 @@ outputs/nav_batch_<model>_<goal_mode>_<timestamp>/
 GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 ```
 
-`main_nav_batch.py` 运行所选类型的全部任务；`both` 按每对先 first-person、后 top-down 的顺序运行。
+`main_nav_batch.py` 运行所选类型的全部任务。`both` 按每对先 first-person、后 top-down 的顺序提交任务和汇总结果。
 `main_nav.py` 随机选择一个配对；`both` 连续运行该配对的两个版本。
 每次都新建 Agent、Blender 环境和输出目录，恢复同一 initial pose，聊天和执行轨迹不共享。
 单任务入口在 `both` 下即使第一个版本运行报错也会继续第二个版本，用户中断仍立即停止。
@@ -203,6 +203,8 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 | Qwen3.5-9B (SFT) | Off | Top-down | 29.17% (35/120) | 37.50% (15/40) | 35.00% (14/40) | 15.00% (6/40) | 1.05 m | 44.98° | 8.88 | 8.23 | 27.50 |
 | Qwen3.5-9B | Off | First-person | 2.50% (3/120) | 5.00% (2/40) | 2.50% (1/40) | 0.00% (0/40) | 1.87 m | 61.09° | 20.63 | 10.00 | 28.23 |
 | Qwen3.5-9B | Off | Top-down | 0.00% (0/120) | 0.00% (0/40) | 0.00% (0/40) | 0.00% (0/40) | 1.99 m | 82.38° | 14.21 | — | 14.78 |
+| Qwen3.5-9B | On | First-person | 0.83% (1/120) | 0.00% (0/40) | 2.50% (1/40) | 0.00% (0/40) | 2.12 m | 72.72° | 17.17 | 23.00 | 30.33 |
+| Qwen3.5-9B | On | Top-down | 0.83% (1/120) | 2.50% (1/40) | 0.00% (0/40) | 0.00% (0/40) | 2.05 m | 87.94° | 11.03 | 4.00 | 14.30 |
 | Qwen3.8-Flash-Next | Low | First-person | 9.17% (11/120) | 12.50% (5/40) | 12.50% (5/40) | 2.50% (1/40) | 1.42 m | 43.95° | 12.49 | 9.82 | 18.47 |
 | Qwen3.8-Flash-Next | Low | Top-down | 2.50% (3/120) | 2.50% (1/40) | 5.00% (2/40) | 0.00% (0/40) | 1.56 m | 61.03° | 11.80 | 9.33 | 16.51 |
 | Qwen3.8-Flash-Next | Medium | First-person | 17.50% (21/120) | 27.50% (11/40) | 15.00% (6/40) | 10.00% (4/40) | 1.36 m | 38.65° | 22.58 | 16.10 | 40.69 |
@@ -229,6 +231,8 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 | Nemotron 3.5 Super VL | Medium | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.89 m | 86.68° | 32.89 | 22.00 | 14.35 |
 
 12 月 3–5 日的三组批次同时开放 `camera_action` 和 `camera_actions`。12 月 7 日的微调批次只开放统一后的 `camera_actions`，其中 2,040 次调用均包含 4 个动作。该批次以 `finish_task(success)` 结束全部 240 条任务，客观判定成功 83 条。批次记录保存服务名和地址，微调身份由用户确认，具体服务权重路径待核实。[Flash-Next 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261203_191953_888092/) · [27B 批次](outputs/nav_batch_qwen3.8-27b_both_20261204_104246_920833/) · [12-05 9B 批次](outputs/nav_batch_qwen3.5-9b_both_20261205_122336_665012/) · [12-07 9B SFT 批次](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/)
+
+12 月 15 日的 Qwen3.5-9B On 批次开启 thinking，使用统一后的 `camera_actions` 和 50 轮上限。240 条均有最终位姿。First-person 和 Top-down 各有 3 条触及 16,384 个输出 token 上限，均计入各组分母。[Qwen3.5-9B On 批次](outputs/nav_batch_qwen3.5-9b_both_20261215_134806_449950/)
 
 Muse-Glimmer 和 Nemotron 使用同一份 benchmark 和统一后的 `camera_actions`。12 月 7 日的 Muse-Glimmer Low 批次上限为 50 轮，240 条任务均以 `finish_task` 结束。Nemotron 有 90 条达到 50 轮上限，另有 1 条 Top-down 任务触发输出 token 上限，均计入对应组的分母。[Muse-Glimmer Low 50 轮](outputs/nav_batch_muse-glimmer-30b_both_20261207_133323_139339/) · [Nemotron 批次](outputs/nav_batch_nemotron-3.5-super-vl_both_20261207_144337_898100/)
 

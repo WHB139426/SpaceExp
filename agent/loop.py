@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 from pathlib import Path
 
@@ -85,10 +86,10 @@ class Agent:
         temporary.write_text(json.dumps(self.messages, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(self.conversation_path)
 
-    def run(self, prompt: str | list[dict[str, object]]) -> str:
+    def run(self, prompt: str | list[dict[str, object]], *, stop_requested: Callable[[], bool] | None = None) -> str:
         self.result = None
         try:
-            return self._run(prompt)
+            return self._run(prompt, stop_requested)
         except (Exception, KeyboardInterrupt) as exc:
             if self.result is None:
                 self.result = {
@@ -97,14 +98,19 @@ class Agent:
                 }
             raise
 
-    def _run(self, prompt: str | list[dict[str, object]]) -> str:
+    def _run(self, prompt: str | list[dict[str, object]], stop_requested: Callable[[], bool] | None) -> str:
         self.messages.append({"role": "user", "content": prompt})
         schemas = [tool.schema() for tool in self.tools.values()]
         for _ in range(self.max_steps):
+            if stop_requested is not None and stop_requested():
+                raise KeyboardInterrupt
             trim_images(self.messages, self.max_conversation_images,
                         preserve_prompt_images=self.preserve_prompt_images)
             self._save()
-            assistant = self.protocol.parse(self.model.generate(self.protocol.render(self.messages, schemas)))
+            output = self.model.generate(self.protocol.render(self.messages, schemas))
+            if stop_requested is not None and stop_requested():
+                raise KeyboardInterrupt
+            assistant = self.protocol.parse(output)
             self.messages.append(assistant)
             self._save()
             if self.verbose:
@@ -134,6 +140,8 @@ class Agent:
                         'content': json.dumps({'ok': False, 'error': 'Task already finished; tool call was not executed.'}),
                     })
                     continue
+                if stop_requested is not None and stop_requested():
+                    raise KeyboardInterrupt
                 result, extra_messages, terminal = self._execute_tool(call)
                 results.append(result)
                 attachments.extend(extra_messages)

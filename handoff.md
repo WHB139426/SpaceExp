@@ -63,7 +63,7 @@ Blender：`/data4/haibo/software/blender/blender-4.5.13-linux-x64/blender`
 ```text
 SpaceExp/
 ├── main_nav.py                 # 抽一组任务；配置独立，不从其他 main 导入
-├── main_nav_batch.py           # 顺序跑完整个 benchmark，保存并支持续跑
+├── main_nav_batch.py           # 按 MAX_CONCURRENT_TASKS 并发跑 benchmark，保存并支持续跑
 ├── generate_benchmark/
 │   ├── generate_benchmark.py   # 帧筛选、配对、参考路线、两种目标图生成
 │   ├── generate_train_trajectories_real_multi_step.py
@@ -199,11 +199,12 @@ DeepSeek 本地 checkpoint 48 shards 合计约 475.25 GiB，其中 Engram 表及
 
 ## 7. 评估规则与当前总表
 
-新一轮评测表在 [README 导航评估](README.md#导航评估)。当前共 14 组评测，批次目录可从表下说明定位。最近需要接续的记录如下。
+新一轮评测表在 [README 导航评估](README.md#导航评估)。当前共 15 组评测，批次目录可从表下说明定位。最近需要接续的记录如下。
 
 | Model | Reasoning Effort | First-person | Top-down | Run Notes |
 |---|---|---:|---:|---|
 | Qwen3.5-9B (SFT) | Off | 48/120 | 35/120 | [12 月 7 日批次](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/) 是当前 SFT 评测基线。 |
+| Qwen3.5-9B | On | 1/120 | 1/120 | [12 月 15 日批次](outputs/nav_batch_qwen3.5-9b_both_20261215_134806_449950/) 开启 thinking，50 轮上限。两组各 3 条达到输出 token 上限，计入分母。 |
 | Qwen3.8-27B | Low | 13/120 | 0/120 | [12 月 9 日批次](outputs/nav_batch_qwen3.8-27b_both_20261209_093406_856913/) 使用 30 轮及统一动作工具，无报错。 |
 | Qwen3.8-27B | XHigh | 27/120 | 5/120 | [12 月 9 日批次](outputs/nav_batch_qwen3.8-27b_both_20261209_093527_533852/) 与 Low 使用相同轮数和工具配置。2 条 Top-down 达输出上限，计入分母。 |
 | GLM 5.3 Flash (OpenRouter) | Low | 21/120 | 4/120 | [12 月 7 日批次](outputs/nav_batch_glm-5.3-flash-openrouter_both_20261207_171322_004588/) 使用默认路由，6 条报错计入分母。 |
