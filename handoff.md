@@ -2,7 +2,7 @@
 
 更新于 2026-12-10（America/Los_Angeles）。项目代码在 `/data4/haibo/code/SpaceExp`，场景数据在 `/data4/haibo/data/3D_Env`。
 
-SpaceExp 用 ARKitScenes、ScanNet 和 ScanNet++ 的视频重建场景研究**图像目标导航**。模型看起点参考帧和目标图，通过工具移动或转动虚拟相机，Blender 返回当前第一视角。目标图可用原视频的第一视角帧，也可用标有目标位置和水平朝向的静态俯视图。项目已经完成 benchmark 构建、模型评测、训练轨迹生成和 Qwen3.5-9B SFT。下一项开发是从这份 SFT 权重出发，用 ms-swift 做在线、多轮、带图像和工具调用的 GRPO。`space_rl` 已安装并通过 GPU 基础验证，`rl/` 仍为空。实现边界及第一次验证顺序见 [RL 交接方案](#11-下一步用-ms-swift-实现多轮-grpo)。
+SpaceExp 用 ARKitScenes、ScanNet 和 ScanNet++ 的视频重建场景研究**图像目标导航**。模型看起点参考帧和目标图，通过工具移动或转动虚拟相机，Blender 返回当前第一视角。目标图可用原视频的第一视角帧，也可用标有目标位置和水平朝向的静态俯视图。项目已经完成 benchmark 构建、模型评测、训练轨迹生成和 Qwen3.5-9B SFT。下一项开发是从这份 SFT 权重出发，用 ms-swift 做在线、多轮、带图像和工具调用的 GRPO。`space_rl` 已安装并通过 GPU 基础验证，`rl/prepare_data.py` 已接入内存数据加载。实现边界及第一次验证顺序见 [RL 交接方案](#11-下一步用-ms-swift-实现多轮-grpo)。
 
 日常运行命令和当前模型总表见 [README](README.md)。查询某次实验的实际参数时，以对应输出目录的 `run.json` 为准。代码入口顶部的参数用于下一次运行。
 
@@ -88,7 +88,7 @@ SpaceExp/
 │   ├── utils/qwen.py           # Qwen 对话编码和监督标签
 │   ├── configs/zero3.json
 │   └── scripts/train.sh
-├── rl/                       # 已规划多轮 GRPO，尚未实现
+├── rl/                       # 已实现内存数据加载，rollout 待接入
 └── backup/
     ├── main_agent.py
     ├── main_env.py
@@ -199,7 +199,7 @@ DeepSeek 本地 checkpoint 48 shards 合计约 475.25 GiB，其中 Engram 表及
 
 ## 7. 评估规则与当前总表
 
-新一轮评测表在 [README 导航评估](README.md#导航评估)。当前共 12 组评测，批次目录可从表下说明定位。最近需要接续的记录如下。
+新一轮评测表在 [README 导航评估](README.md#导航评估)。当前共 14 组评测，批次目录可从表下说明定位。最近需要接续的记录如下。
 
 | Model | Reasoning Effort | First-person | Top-down | Run Notes |
 |---|---|---:|---:|---|
@@ -208,10 +208,10 @@ DeepSeek 本地 checkpoint 48 shards 合计约 475.25 GiB，其中 Engram 表及
 | Qwen3.8-27B | XHigh | 27/120 | 5/120 | [12 月 9 日批次](outputs/nav_batch_qwen3.8-27b_both_20261209_093527_533852/) 与 Low 使用相同轮数和工具配置。2 条 Top-down 达输出上限，计入分母。 |
 | GLM 5.3 Flash (OpenRouter) | Low | 21/120 | 4/120 | [12 月 7 日批次](outputs/nav_batch_glm-5.3-flash-openrouter_both_20261207_171322_004588/) 使用默认路由，6 条报错计入分母。 |
 | DeepSeek V4.1 Flash 1017 (OpenRouter) | Low | 15/120 | 6/120 | [12 月 7 日批次](outputs/nav_batch_deepseek-v4.1-flash-openrouter_both_20261207_225407_827142/) 共 240 条记录，First-person 4 条、Top-down 13 条报错，计入分母。 |
+| Muse-Glimmer-30B | Medium | 14/120 | 2/120 | [12 月 10 日批次](outputs/nav_batch_muse-glimmer-30b_both_20261210_234536_800195/) 共 240 条记录，First-person 37 条、Top-down 21 条达 30 轮上限。 |
+| Muse-Glimmer-30B | XHigh | 4/120 | 2/120 | [12 月 10 日批次](outputs/nav_batch_muse-glimmer-30b_both_20261210_140657_640937/) 共 240 条记录，First-person 75 条、Top-down 67 条达 30 轮上限。 |
 
 **GLM High 已按用户要求从总表移除。** 批次名为 `nav_batch_glm-5.3-flash-openrouter_both_20261209_092627_910175`，此前保存了 240 条记录，147 条报错，其中 127 条 OpenRouter 402 额度错误、20 条达到输出 token 上限。两档均未报错的同任务比较为 First-person High 10/53、Low 11/53，Top-down High 4/35、Low 2/35。High 按价格排序，Low 使用默认路由。12 月 10 日检查时在 `outputs/` 下未找到 High 批次目录，若要重新分析先定位现有文件。
-
-[Muse-Glimmer XHigh 新批次](outputs/nav_batch_muse-glimmer-30b_both_20261210_140657_640937/) 在 12 月 10 日检查时为 9/240 条已记录，未纳入总表。再查看时读取最新 `summary.json` 和 `results.json`。
 
 ### 评分与复算
 
@@ -288,11 +288,11 @@ Terra top-down 的 120/120 已独立读取源场景 `cameras.json` 和保存的 
 
 ## 11. 下一步用 ms-swift 实现多轮 GRPO
 
-截至交接，`rl/` 是空目录，以下是已经讨论的实现方案。初始策略使用 `outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/` 的导出权重。训练循环、loss 和权重同步交给 ms-swift。先用同一任务的两条 rollout 验证环境，再跑一次 optimizer 更新。全量训练待小样本验证完成后启动。
+`rl/prepare_data.py` 已实现，以下是各文件的分工。初始策略使用 `outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/` 的导出权重。训练循环、loss 和权重同步交给 ms-swift。先用同一任务的两条 rollout 验证环境，再跑一次 optimizer 更新。全量训练待小样本验证完成后启动。
 
-| Planned File | Responsibility |
+| File | Responsibility |
 |---|---|
-| `rl/prepare_data.py` | 读取 `outputs/benchmark_rl_train_traj_multi_step.json`，每对起终点转换成一条 ms-swift JSONL 记录，共 4,598 条。保留起点图、两种目标图及构造环境和评分需要的元数据。目标的真实参考帧用于取目标位姿，Top-down 模式给模型的是地图。沿用 SFT 的英文提示、图片顺序和工具定义。参考动作和离线观测留在原清单，动作由当前策略在线生成。 |
+| `rl/prepare_data.py` | 读取 `outputs/benchmark_rl_train_traj_multi_step.json`，在内存中构建 4,598 条任务。通过 `--external_plugins rl/prepare_data.py --dataset spaceexp_navigation` 接入 ms-swift。保留起点图、两种目标图及构造环境和评分需要的元数据。目标的真实参考帧用于取目标位姿，Top-down 模式给模型的是地图。沿用 SFT 的英文提示、图片顺序和工具定义。参考动作和离线观测留在原清单，动作由当前策略在线生成。 |
 | `rl/navigation_env.py` | 复用 `scene/client.py` 的 `CameraClient`、`reference_camera_state` 和 `agent/tools.py` 的 `create_tools`。处理每个 rollout 的相机、工作目录、动作、Blender 第一视角、终止和位姿奖励。在这里实现 `compute_reward()`。 |
 | `rl/swift_plugin.py` | 注册 `MultiTurnScheduler` 和奖励适配。每个 rollout 由 UUID 区分，执行工具后将状态和新图加入后续对话。通过 `rollout_infos` 将需要的图像、评分和诊断信息交给 trainer。第一版保留完整交互历史，验证模型生成的工具调用、观察和监督 token 的边界。 |
 | `rl/scripts/rollout.sh` | 用 `swift rollout` 启动专用 vLLM 采样服务。脚本顶部放权重路径、GPU、端口、TP、显存占比、上下文长度、`max_turns`、Blender 路径和超时、并行渲染数。 |
@@ -300,14 +300,15 @@ Terra top-down 的 120/120 已独立读取源场景 `cameras.json` 和保存的 
 
 ### 目标类型与奖励
 
-- `goal_type` 支持 `first_person`、`top_down`、`mixed`。`mixed` 下 `mix_ratio` 默认 0.5，是抽到 First-person 的概率，其余概率给 Top-down。修改比例无需重做 JSONL。
+- `goal_type` 支持 `first_person`、`top_down`、`mixed`。`mixed` 下 `mix_ratio` 默认 0.5，是抽到 First-person 的概率，其余概率给 Top-down。训练时从同一份清单选择目标类型。
 - **在 GRPO 分组前为每组抽一次目标类型**。同组 `num_generations` 条 rollout 必须共享起点、目标图、提示词和评分口径；各自维护独立相机。下次采样到同一对起终点可以重新抽取。实现时核对本机 ms-swift 4.6.2 的数据流，确保分布式 rank 和重复样本一致。逐条在 scheduler 内抽签会使同组成员看到不同的目标。
-- **奖励更新为位置 0.5 + 朝向 0.5，独立给分**。模型调用 `finish_task` 时，最终三维位置误差 ≤ 0.5 m 给 0.5，方向误差 ≤ 30° 另给 0.5。只达标一项得 0.5，即使它只转对了朝向。First-person 用视线方向，Top-down 用水平朝向。达到轮数上限且未调用结束工具得 0。模型自报的 `success` 只记日志。Blender 超时或崩溃作为环境错误处理，单独记录。评测成功仍需要两项均达标并调用 `finish_task`。
+- **当前训练采用位置和朝向独立的终点二值奖励**。有效调用 `finish_task` 后，最终三维位置误差 ≤ 0.5 m 得 0.5 分，朝向误差 ≤ 30° 得 0.5 分，各分项超出阈值时得 0 分。First-person 用三维视线方向，Top-down 用水平朝向。达到轮数上限或模型自行结束时，总分为 0。模型自报的 `success` 只记日志。Blender 超时或崩溃作为环境错误处理，单独记录。评测成功要求有效调用 `finish_task` 且两项均达标。
 - 分别记录位置和朝向达标、最终误差及结束原因。检查朝向达标但位置失败的频率，尤其是原地转向后提前结束。当前方案只对终点给奖励。
+- **后续候选为终点线性衰减奖励**。位置和朝向可以分别试验。达标分仍为 0.5。位置超出阈值后，在 `0.5 < d < 2.5` m 内给 `0.25 × (2.5 − d) / 2.0` 分，`d ≥ 2.5` m 得 0 分。朝向超出阈值后，在 `30 < θ < 90` 度内给 `0.25 × (90 − θ) / 60` 分，`θ ≥ 90` 度得 0 分。沿用相同的终止条件和固定评测任务，以位置达标率、朝向达标率和完整成功率对比二值奖励基线。
 
 ### 实现与验证顺序
 
-1. 准备少量任务的 JSONL，核对两种目标图、起点图、prompt 和工具 schema，再对完整清单验证路径。此前已查过 4,598 对起终点的起点图、第一视角和俯视目标图，均存在。
+1. 用 `python -m rl.prepare_data --limit 1` 加载少量任务，核对两种目标图、起点图、prompt 和工具 schema。完整清单共 4,598 对起终点。
 2. 用 SFT 导出权重跑 First-person 单题的两条 rollout，再验证 Top-down。首轮按 SFT 的关闭 thinking 设置核对模板和工具调用。检查同组目标一致、两份相机状态独立、每批动作只反馈一张观察图、图像顺序、终止、分项奖励和 Blender 进程清理。
 3. 跑一次 `swift rlhf` 更新，验证权重能同步到 `swift rollout`，然后再调大规模。`num_generations` 是每个任务采样的轨迹条数，`max_turns` 是每条轨迹的交互轮数上限。`vllm serve` 是现有评测入口，GRPO 的 server mode 使用 `swift rollout`。
 

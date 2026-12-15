@@ -23,7 +23,7 @@ GOAL_MODE = 'both'  # 'first_person', 'top_down', or 'both'.
 OUTPUT_DIR = Path(__file__).resolve().parent / 'outputs'
 RESUME_DIR = None  # Set to a previous nav_batch_* directory to continue it.
 
-MODEL = "muse-glimmer-30b"
+MODEL = "qwen3.5-9b"
 
 MODEL_GENERATION_CONFIGS = {
     "nemotron-3.5-super-vl": {
@@ -36,7 +36,7 @@ MODEL_GENERATION_CONFIGS = {
         "top_p": 0.95,
         "top_k": -1,
         "enable_thinking": True,
-        "medium_effort": True,
+        "medium_effort": False,
     },
     "muse-glimmer-30b": {
         "server_config": {
@@ -188,7 +188,7 @@ MODEL_GENERATION_CONFIGS = {
 
 
 AGENT_CONFIG = {
-    "max_steps": 30,
+    "max_steps": 50,
     "max_conversation_images": 7,
     "verbose": True,  # Print tool calls, OpenAI reasoning summaries and usage.
     'preserve_prompt_images': True,  # Retain both references while trimming older observations.

@@ -221,12 +221,18 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 | Qwen3.8-27B | XHigh | Top-down | 4.17% (5/120) | 5.00% (2/40) | 2.50% (1/40) | 5.00% (2/40) | 1.39 m | 69.03° | 17.60 | 9.80 | 24.48 |
 | Muse-Glimmer-30B | Low (50 turns) | First-person | 6.67% (8/120) | 15.00% (6/40) | 2.50% (1/40) | 2.50% (1/40) | 1.70 m | 58.96° | 15.83 | 12.38 | 17.17 |
 | Muse-Glimmer-30B | Low (50 turns) | Top-down | 2.50% (3/120) | 2.50% (1/40) | 2.50% (1/40) | 2.50% (1/40) | 1.75 m | 83.57° | 12.90 | 9.33 | 13.53 |
+| Muse-Glimmer-30B | Medium | First-person | 11.67% (14/120) | 22.50% (9/40) | 7.50% (3/40) | 5.00% (2/40) | 1.66 m | 65.02° | 23.89 | 19.79 | 23.98 |
+| Muse-Glimmer-30B | Medium | Top-down | 1.67% (2/120) | 2.50% (1/40) | 2.50% (1/40) | 0.00% (0/40) | 1.73 m | 80.12° | 20.15 | 23.00 | 20.38 |
+| Muse-Glimmer-30B | XHigh | First-person | 3.33% (4/120) | 5.00% (2/40) | 2.50% (1/40) | 2.50% (1/40) | 1.77 m | 64.53° | 27.43 | 25.00 | 27.89 |
+| Muse-Glimmer-30B | XHigh | Top-down | 1.67% (2/120) | 0.00% (0/40) | 5.00% (2/40) | 0.00% (0/40) | 1.82 m | 85.48° | 26.64 | 16.50 | 27.42 |
 | Nemotron 3.5 Super VL | Medium | First-person | 5.83% (7/120) | 10.00% (4/40) | 0.00% (0/40) | 7.50% (3/40) | 1.83 m | 67.11° | 28.53 | 14.43 | 17.57 |
 | Nemotron 3.5 Super VL | Medium | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.89 m | 86.68° | 32.89 | 22.00 | 14.35 |
 
 12 月 3–5 日的三组批次同时开放 `camera_action` 和 `camera_actions`。12 月 7 日的微调批次只开放统一后的 `camera_actions`，其中 2,040 次调用均包含 4 个动作。该批次以 `finish_task(success)` 结束全部 240 条任务，客观判定成功 83 条。批次记录保存服务名和地址，微调身份由用户确认，具体服务权重路径待核实。[Flash-Next 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261203_191953_888092/) · [27B 批次](outputs/nav_batch_qwen3.8-27b_both_20261204_104246_920833/) · [12-05 9B 批次](outputs/nav_batch_qwen3.5-9b_both_20261205_122336_665012/) · [12-07 9B SFT 批次](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/)
 
 Muse-Glimmer 和 Nemotron 使用同一份 benchmark 和统一后的 `camera_actions`。12 月 7 日的 Muse-Glimmer Low 批次上限为 50 轮，240 条任务均以 `finish_task` 结束。Nemotron 有 90 条达到 50 轮上限，另有 1 条 Top-down 任务触发输出 token 上限，均计入对应组的分母。[Muse-Glimmer Low 50 轮](outputs/nav_batch_muse-glimmer-30b_both_20261207_133323_139339/) · [Nemotron 批次](outputs/nav_batch_nemotron-3.5-super-vl_both_20261207_144337_898100/)
+
+12 月 10 日的 Muse-Glimmer Medium 和 XHigh 批次使用同一份 benchmark、`camera_actions`、30 轮上限和 7 张图片预算。两批各有 240 条结果。达到轮数上限的任务在 Medium 批次为 First-person 37 条、Top-down 21 条，在 XHigh 批次为 First-person 75 条、Top-down 67 条，均计入对应组的分母。[Muse-Glimmer Medium 批次](outputs/nav_batch_muse-glimmer-30b_both_20261210_234536_800195/) · [Muse-Glimmer XHigh 批次](outputs/nav_batch_muse-glimmer-30b_both_20261210_140657_640937/)
 
 12 月 7 日新增的 GLM 和 Flash-Next 批次均使用 `low` 推理档、30 轮上限和统一后的 `camera_actions`。此前的 Flash-Next 批次使用 `medium` 推理档、50 轮上限，并同时开放单动作和批量动作工具。GLM 有 6 条请求报错，First-person 2 条、Top-down 4 条，均计入各组分母。[GLM 批次](outputs/nav_batch_glm-5.3-flash-openrouter_both_20261207_171322_004588/) · [Flash-Next Low 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261207_222739_592859/)
 
@@ -315,11 +321,13 @@ python sft/dataset/navigation.py --num-samples 1
 
 从 [Qwen3.5-9B SFT 导出权重](outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/) 开始，用 [RL 数据清单](outputs/benchmark_rl_train_traj_multi_step.json) 的 4,598 对起终点做在线训练。模型生成 `camera_actions`，Blender 返回动作执行后的一张第一视角图。采样服务计划由 `swift rollout` 启动，训练通过 `swift rlhf --rlhf_type grpo` 连接。
 
-混合目标训练中，`mix_ratio` 默认 0.5，表示选第一视角目标的概率。同组 rollout 共用一次目标选择，各自维护独立相机。调用 `finish_task` 后，位置误差 ≤ 0.5 m 得 0.5 分，方向误差 ≤ 30° 另得 0.5 分。俯视目标按水平朝向评分。
+混合目标训练中，`mix_ratio` 默认 0.5，表示选第一视角目标的概率。同组 rollout 共用一次目标选择，各自维护独立相机。当前训练采用独立的终点二值奖励。有效调用 `finish_task` 后，最终三维位置误差 ≤ 0.5 m 得 0.5 分，朝向误差 ≤ 30° 得 0.5 分，各分项超出阈值时得 0 分。俯视目标按水平朝向评分。达到轮数上限或模型自行结束时，总分为 0。
+
+后续可试验终点线性衰减奖励。在达标范围内每项仍得 0.5 分，范围外给从 0.25 线性降到 0 的部分分。可先试位置误差 0.5–2.5 m、朝向误差 30°–90° 的衰减区间。用固定评测集对比位置达标率、朝向达标率和两项同时达标的成功率。
 
 用 `conda activate space_rl` 进入 RL 环境。已安装 Python 3.12、PyTorch `2.11.0+cu130`、ms-swift `4.6.2`、vLLM `0.23.0` 和 DeepSpeed `0.19.7`，通过 `pip check` 和 H200 基础 CUDA 运算验证。环境位于 `/home/hw139426/workspace/miniconda3/envs/space_rl`，激活后缓存和临时文件写入 `/data4/tmp/space_rl/`。依赖版本见 [requirements-rl.txt](requirements-rl.txt)。
 
-`rl/` 目前为空。实现后先验证同一任务的两条独立 rollout，再跑一次 GRPO 更新并验证权重同步。文件分工和验证步骤见 [RL 交接方案](handoff.md#11-下一步用-ms-swift-实现多轮-grpo)。
+[rl/prepare_data.py](rl/prepare_data.py) 将原始清单直接载入内存。训练入口可用 `--external_plugins rl/prepare_data.py --dataset spaceexp_navigation` 注册并读取数据。用 `python -m rl.prepare_data --limit 1` 可以单独验证加载。导航 rollout 接入后，先验证同一任务的两条独立 rollout，再跑一次 GRPO 更新并验证权重同步。文件分工见 [RL 交接方案](handoff.md#11-下一步用-ms-swift-实现多轮-grpo)。
 
 ## vLLM 0.34.0 启动命令
 
