@@ -20,6 +20,9 @@ from sft.dataset.navigation import LOOK_STEP_DEGREES, MOVE_STEP_M, TOOL_CONFIG
 
 POSITION_THRESHOLD_M = 0.5
 DIRECTION_THRESHOLD_DEGREES = 30.0
+POSITION_REWARD_CUTOFF_M = 2.5
+DIRECTION_REWARD_CUTOFF_DEGREES = 90.0
+REWARD_MODES = ('binary', 'linear')
 GOAL_TYPES = ('first_person', 'top_down')
 
 
@@ -35,11 +38,27 @@ def _unit(vector) -> np.ndarray:
     return vector / length
 
 
-def score_pose(position_error_m: float, direction_error_degrees: float, *, termination: str) -> dict[str, float]:
+def _component_reward(error: float, threshold: float, cutoff: float, reward_mode: str) -> float:
+    if error <= threshold:
+        if reward_mode == 'linear':
+            return 0.5 - 0.10 * (error / threshold)
+        return 0.5
+    if reward_mode == 'linear' and error < cutoff:
+        return 0.25 * (cutoff - error) / (cutoff - threshold)
+    return 0.0
+
+
+def score_pose(position_error_m: float, direction_error_degrees: float, *, termination: str,
+               reward_mode: str = 'binary') -> dict[str, float]:
     """Score proximity and viewing direction independently after finish_task."""
-    finished = termination == 'finish_task'
-    position_reward = 0.5 if finished and position_error_m <= POSITION_THRESHOLD_M else 0.0
-    rotation_reward = 0.5 if finished and direction_error_degrees <= DIRECTION_THRESHOLD_DEGREES else 0.0
+    if reward_mode not in REWARD_MODES:
+        raise ValueError(f'Unknown navigation reward mode: {reward_mode!r}')
+    position_reward = rotation_reward = 0.0
+    if termination == 'finish_task':
+        position_reward = _component_reward(position_error_m, POSITION_THRESHOLD_M,
+                                            POSITION_REWARD_CUTOFF_M, reward_mode)
+        rotation_reward = _component_reward(direction_error_degrees, DIRECTION_THRESHOLD_DEGREES,
+                                            DIRECTION_REWARD_CUTOFF_DEGREES, reward_mode)
     return {
         'reward': position_reward + rotation_reward,
         'position_reward': position_reward,
@@ -48,7 +67,7 @@ def score_pose(position_error_m: float, direction_error_degrees: float, *, termi
 
 
 def compute_reward(final_camera: dict, target_camera: dict, *, goal_type: str,
-                   termination: str, scene_up=None) -> dict:
+                   termination: str, scene_up=None, reward_mode: str = 'binary') -> dict:
     """Measure the final pose and score the rollout."""
     if goal_type not in GOAL_TYPES:
         raise ValueError(f'Unknown goal type: {goal_type!r}')
@@ -63,7 +82,7 @@ def compute_reward(final_camera: dict, target_camera: dict, *, goal_type: str,
         actual = _unit(final_camera['forward'])
     direction_error = degrees(atan2(np.linalg.norm(np.cross(actual, target)), np.dot(actual, target)))
     return {
-        **score_pose(position_error, direction_error, termination=termination),
+        **score_pose(position_error, direction_error, termination=termination, reward_mode=reward_mode),
         'position_error_m': position_error,
         'direction_error_degrees': direction_error,
         'position_ok': position_error <= POSITION_THRESHOLD_M,
@@ -164,10 +183,12 @@ class NavigationEnv:
         try:
             image = Path(self.camera.latest_observation['image'])
             final = json.loads(image.with_suffix('.json').read_text(encoding='utf-8'))
+            reward_mode = self.task.get('reward_mode', 'binary')
             score = compute_reward(final, self.target_camera, goal_type=self.goal_type,
-                                   termination=termination, scene_up=self.task['scene_up'])
+                                   termination=termination, scene_up=self.task['scene_up'], reward_mode=reward_mode)
             return self._save_result(termination=termination, status=status, reason=reason,
-                                     final_camera=final, target_camera=self.target_camera, **score)
+                                     final_camera=final, target_camera=self.target_camera,
+                                     reward_mode=reward_mode, **score)
         except Exception as error:
             self._raise_environment_error(error)
 

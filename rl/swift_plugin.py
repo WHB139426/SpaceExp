@@ -36,12 +36,15 @@ if not __package__:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from agent.protocols.qwen import QwenProtocol
-from rl.navigation_env import GOAL_TYPES, NavigationEnv, score_pose
+from rl.navigation_env import GOAL_TYPES, REWARD_MODES, NavigationEnv, score_pose
 from rl.navigation_template import NavigationQwenTemplate
 from rl.prepare_data import build_prompt
 
 
 logger = logging.getLogger(__name__)
+TRAINING_REWARD_MODE = os.getenv('SPACEEXP_REWARD_MODE', 'binary')
+if TRAINING_REWARD_MODE not in REWARD_MODES:
+    raise ValueError(f'Unknown SPACEEXP_REWARD_MODE: {TRAINING_REWARD_MODE!r}')
 
 
 async def _camera_call(function, *args, **kwargs):
@@ -141,7 +144,8 @@ class NavigationScheduler(MultiTurnScheduler):
 
         if env.result is not None:
             diagnostics = {key: env.result[key] for key in (
-                'scene', 'pair_id', 'goal_type', 'termination', 'reward', 'position_reward', 'rotation_reward',
+                'scene', 'pair_id', 'goal_type', 'termination', 'reward_mode', 'reward',
+                'position_reward', 'rotation_reward',
                 'position_error_m', 'direction_error_degrees', 'position_ok', 'direction_ok',
             )}
             return {'done': True, 'rollout_infos': {
@@ -170,7 +174,9 @@ class NavigationReward(ORM):
             for error in (position_error, direction_error)
         ):
             return None
-        return score_pose(position_error, direction_error, termination=termination)[self.score_key]
+        scores = score_pose(position_error, direction_error, termination=termination,
+                            reward_mode=TRAINING_REWARD_MODE)
+        return scores[self.score_key]
 
     def __call__(self, completions, *, rollout_infos=None, **kwargs) -> list[float]:
         infos = rollout_infos if rollout_infos is not None else [None] * len(completions)
@@ -205,6 +211,7 @@ class NavigationGRPOTrainer(GRPOTrainer):
             raise ValueError('SpaceExp GRPO requires vLLM server mode with async_generate disabled on the trainer')
         if self.template.template_meta.template_type != PLUGIN_NAME:
             raise ValueError(f'SpaceExp GRPO requires --template {PLUGIN_NAME}')
+        logger.info('SpaceExp training reward mode is %s', TRAINING_REWARD_MODE)
         self.args.vllm_server_pass_dataset = True
         super()._prepare_rollout_params()
 
@@ -221,6 +228,7 @@ class NavigationGRPOTrainer(GRPOTrainer):
             sample.messages = prompt['messages']
             sample.images = prompt['images']
             sample.extra['goal_type'] = goal
+            sample.extra['reward_mode'] = TRAINING_REWARD_MODE
         return super()._preprocess_inputs(samples)
 
     def _navigation_group_goals(self, samples) -> list[str]:

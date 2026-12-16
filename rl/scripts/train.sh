@@ -26,10 +26,11 @@ dataset=spaceexp_navigation
 goal_type=mixed
 mix_ratio=0.5  # Probability of a first-person goal per GRPO group.
 seed=42
-rollout_prompts=8
+rollout_prompts=6
 num_generations=8
 temperature=0.7
 top_p=0.95
+reward_mode=linear  # 'linear' or 'binary'.
 reward_funcs=(spaceexp_navigation spaceexp_navigation_position spaceexp_navigation_rotation)
 reward_weights=(1 0 0)  # Optimize the total reward and log both components.
 
@@ -48,7 +49,7 @@ epsilon=0.2
 beta=0.0
 num_train_epochs=1
 max_steps=-1  # Use num_train_epochs to determine the training length.
-deepspeed_config=zero3_offload
+deepspeed_config=zero3
 move_model_batches=8  # Gather ZeRO-3 weights in smaller groups for vLLM synchronization.
 
 output_dir="$project_root/outputs/rl/train"
@@ -62,6 +63,7 @@ export MASTER_PORT="$master_port"
 export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}"
 export SPACEEXP_GOAL_TYPE="$goal_type"
 export SPACEEXP_MIX_RATIO="$mix_ratio"
+export SPACEEXP_REWARD_MODE="$reward_mode"
 export WANDB_PROJECT="${WANDB_PROJECT:-SpaceExp}"
 
 cd -- "$project_root"
