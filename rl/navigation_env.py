@@ -20,8 +20,6 @@ from sft.dataset.navigation import LOOK_STEP_DEGREES, MOVE_STEP_M, TOOL_CONFIG
 
 POSITION_THRESHOLD_M = 0.5
 DIRECTION_THRESHOLD_DEGREES = 30.0
-POSITION_REWARD_CUTOFF_M = 2.5
-DIRECTION_REWARD_CUTOFF_DEGREES = 90.0
 REWARD_MODES = ('binary', 'linear')
 GOAL_TYPES = ('first_person', 'top_down')
 
@@ -38,13 +36,11 @@ def _unit(vector) -> np.ndarray:
     return vector / length
 
 
-def _component_reward(error: float, threshold: float, cutoff: float, reward_mode: str) -> float:
+def _component_reward(error: float, threshold: float, reward_mode: str) -> float:
     if error <= threshold:
         if reward_mode == 'linear':
             return 0.5 - 0.10 * (error / threshold)
         return 0.5
-    if reward_mode == 'linear' and error < cutoff:
-        return 0.25 * (cutoff - error) / (cutoff - threshold)
     return 0.0
 
 
@@ -55,10 +51,8 @@ def score_pose(position_error_m: float, direction_error_degrees: float, *, termi
         raise ValueError(f'Unknown navigation reward mode: {reward_mode!r}')
     position_reward = rotation_reward = 0.0
     if termination == 'finish_task':
-        position_reward = _component_reward(position_error_m, POSITION_THRESHOLD_M,
-                                            POSITION_REWARD_CUTOFF_M, reward_mode)
-        rotation_reward = _component_reward(direction_error_degrees, DIRECTION_THRESHOLD_DEGREES,
-                                            DIRECTION_REWARD_CUTOFF_DEGREES, reward_mode)
+        position_reward = _component_reward(position_error_m, POSITION_THRESHOLD_M, reward_mode)
+        rotation_reward = _component_reward(direction_error_degrees, DIRECTION_THRESHOLD_DEGREES, reward_mode)
     return {
         'reward': position_reward + rotation_reward,
         'position_reward': position_reward,

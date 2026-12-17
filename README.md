@@ -327,7 +327,7 @@ python sft/dataset/navigation.py --num-samples 1
 
 混合目标训练中，`mix_ratio` 默认 0.5，表示选第一视角目标的概率。同组 rollout 共用一次目标选择，各自维护独立相机。有效调用 `finish_task` 后，按最终三维位置和朝向分别计分。位置误差 ≤ 0.5 m 和朝向误差 ≤ 30° 分别视为达标，俯视目标按水平朝向评分。达到轮数上限或模型自行结束时，总分为 0。
 
-[训练脚本](rl/scripts/train.sh) 默认设 `reward_mode=linear`。达标区间内，各分项按 `0.50 − 0.10 × 误差 / 达标阈值` 计分。超出达标阈值后，位置和朝向各从 0.25 线性降到 0，分别在 2.5 m 和 90° 归零。`reward_mode=binary` 下每项达标得 0.5 分，超出达标阈值的分项为 0。trainer 根据 rollout 返回的最终误差重算三个 reward，可接用已有 rollout 服务。用固定评测集对比位置达标率、朝向达标率和两项同时达标的成功率。
+[训练脚本](rl/scripts/train.sh) 默认设 `reward_mode=linear`。各分项在达标区间内按 `0.50 − 0.10 × 误差 / 达标阈值` 计分，超出各自阈值时得 0 分。`reward_mode=binary` 下每项达标得 0.5 分，超出达标阈值的分项为 0。trainer 根据 rollout 返回的最终误差重算三个 reward，可接用已有 rollout 服务。用固定评测集对比位置达标率、朝向达标率和两项同时达标的成功率。
 
 用 `conda activate space_rl` 进入 RL 环境。已安装 Python 3.12、PyTorch `2.11.0+cu130`、ms-swift `4.6.2`、vLLM `0.23.0` 和 DeepSpeed `0.19.7`，通过 `pip check` 和 H200 基础 CUDA 运算验证。环境位于 `/home/hw139426/workspace/miniconda3/envs/space_rl`，激活后缓存和临时文件写入 `/data4/tmp/space_rl/`。依赖版本见 [requirements-rl.txt](requirements-rl.txt)。
 
@@ -335,17 +335,16 @@ python sft/dataset/navigation.py --num-samples 1
 
 ### SFT 测试集奖励基线
 
-按当前等权重 `linear` 公式，用 12 月 7 日 SFT 批次保存的最终位姿离线重算 240 条轨迹。平均总分为 **0.5952**，中位数为 **0.6466**。First-person 平均 **0.6257**，Top-down 平均 **0.5646**。原批次上限为 50 轮，240 条轨迹均以 `finish_task` 结束，其中 7 条 First-person 轨迹在第 20 轮之后才结束。[SFT 批次结果](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/results.json)
+按当前等权重 `linear` 公式，用 12 月 7 日 SFT 批次保存的最终位姿离线重算 240 条轨迹。平均总分为 **0.4727**，中位数为 **0.4472**。First-person 平均 **0.4987**，Top-down 平均 **0.4466**。原批次上限为 50 轮，240 条轨迹均以 `finish_task` 结束，其中 7 条 First-person 轨迹在第 20 轮之后才结束。[SFT 批次结果](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/results.json)
 
 | Total Reward | First-person (120) | Top-down (120) | Overall (240) |
 |---|---:|---:|---:|
-| 0 | 5 | 7 | 12 |
-| (0, 0.5) | 34 | 35 | 69 |
-| [0.5, 0.8) | 33 | 43 | 76 |
+| 0 | 36 | 34 | 70 |
+| [0.4, 0.5] | 36 | 51 | 87 |
 | [0.8, 0.9) | 16 | 20 | 36 |
 | [0.9, 1.0] | 32 | 15 | 47 |
 
-两项都达标的 83 条轨迹均得至少 0.8 分，平均 0.9039。位置未达标的 138 条中，117 条在 0.5–2.5 m 的衰减区间拿到部分分。朝向未达标的 89 条中，56 条在 30°–90° 的衰减区间拿到部分分。
+两项都达标的 83 条轨迹均得至少 0.8 分，平均 0.9039。87 条只达标一项，其中 19 条只达标位置，68 条只达标朝向。
 
 ## vLLM 0.34.0 启动命令
 
