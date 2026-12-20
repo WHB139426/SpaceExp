@@ -26,7 +26,7 @@ dataset=spaceexp_navigation
 goal_type=mixed
 mix_ratio=0.5  # Probability of a first-person goal per GRPO group.
 seed=42
-rollout_prompts=6
+rollout_prompts=8
 num_generations=8
 temperature=0.7
 top_p=0.95
@@ -34,7 +34,7 @@ reward_mode=linear  # 'linear' or 'binary'.
 reward_funcs=(spaceexp_navigation spaceexp_navigation_position spaceexp_navigation_rotation)
 reward_weights=(1 0 0)  # Optimize the total reward and log both components.
 
-mini_batch_prompts=2  # One optimizer update per mini-batch.
+mini_batch_prompts=4  # One optimizer update per mini-batch.
 batch_size=1  # Completions per training GPU per forward/backward pass.
 generation_batch_size=$((rollout_prompts * num_generations))
 update_batch_size=$((mini_batch_prompts * num_generations))
@@ -44,18 +44,18 @@ if ((rollout_prompts % mini_batch_prompts != 0 || update_batch_size % global_mic
     exit 1
 fi
 grad_accum_steps=$((update_batch_size / global_micro_batch_size))
-learning_rate=2e-6
+learning_rate=1e-6
 epsilon=0.2
-beta=0.0
+beta=0.005
 num_train_epochs=1
 max_steps=-1  # Use num_train_epochs to determine the training length.
-deepspeed_config=zero3
+deepspeed_config=zero3_offload
 move_model_batches=8  # Gather ZeRO-3 weights in smaller groups for vLLM synchronization.
 
 output_dir="$project_root/outputs/rl/train"
 logging_steps=1
-save_steps=50
-save_total_limit=5
+save_steps=20
+save_total_limit=10
 
 export CUDA_VISIBLE_DEVICES="$gpu_devices"
 export NPROC_PER_NODE="$num_processes"
@@ -112,6 +112,7 @@ exec swift rlhf \
     --output_dir "$output_dir" \
     --logging_steps "$logging_steps" \
     --log_completions true \
+    --log_entropy true \
     --report_to wandb \
     --save_strategy steps \
     --save_steps "$save_steps" \

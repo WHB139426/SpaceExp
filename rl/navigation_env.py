@@ -36,23 +36,18 @@ def _unit(vector) -> np.ndarray:
     return vector / length
 
 
-def _component_reward(error: float, threshold: float, reward_mode: str) -> float:
-    if error <= threshold:
-        if reward_mode == 'linear':
-            return 0.5 - 0.10 * (error / threshold)
-        return 0.5
-    return 0.0
-
-
 def score_pose(position_error_m: float, direction_error_degrees: float, *, termination: str,
                reward_mode: str = 'binary') -> dict[str, float]:
-    """Score proximity and viewing direction independently after finish_task."""
+    """Award both components only when finish_task meets both pose thresholds."""
     if reward_mode not in REWARD_MODES:
         raise ValueError(f'Unknown navigation reward mode: {reward_mode!r}')
     position_reward = rotation_reward = 0.0
-    if termination == 'finish_task':
-        position_reward = _component_reward(position_error_m, POSITION_THRESHOLD_M, reward_mode)
-        rotation_reward = _component_reward(direction_error_degrees, DIRECTION_THRESHOLD_DEGREES, reward_mode)
+    if (termination == 'finish_task' and position_error_m <= POSITION_THRESHOLD_M
+            and direction_error_degrees <= DIRECTION_THRESHOLD_DEGREES):
+        position_reward = rotation_reward = 0.5
+        if reward_mode == 'linear':
+            position_reward -= 0.10 * (position_error_m / POSITION_THRESHOLD_M)
+            rotation_reward -= 0.10 * (direction_error_degrees / DIRECTION_THRESHOLD_DEGREES)
     return {
         'reward': position_reward + rotation_reward,
         'position_reward': position_reward,
