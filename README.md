@@ -327,7 +327,11 @@ python sft/dataset/navigation.py --num-samples 1
 
 混合目标训练中，`mix_ratio` 默认 0.5，表示选第一视角目标的概率。同组 rollout 共用一次目标选择，各自维护独立相机。只有有效调用 `finish_task` 且最终三维位置误差 ≤ 0.5 m、朝向误差 ≤ 30° 同时成立时才给分。任一项超出阈值时，两项奖励和总分均为 0。俯视目标按水平朝向评分。达到轮数上限或模型自行结束时，总分为 0。
 
-[训练脚本](rl/scripts/train.sh) 默认设 `reward_mode=linear`。两项同时达标后，各分项按 `0.50 − 0.10 × 误差 / 达标阈值` 计分，总分为 0.8 至 1。`reward_mode=binary` 下两项同时达标后各得 0.5 分。trainer 根据 rollout 返回的最终误差重算三个 reward，可接用已有 rollout 服务。用固定评测集对比位置达标率、朝向达标率和两项同时达标的成功率。
+[训练脚本](rl/scripts/train.sh) 默认设 `reward_mode=linear`。两项同时达标后，各分项按 `0.50 − 0.10 × 误差 / 达标阈值` 计分，总分为 0.8 至 1。`reward_mode=binary` 下两项同时达标后各得 0.5 分。两种模式均要求整条轨迹格式正确。用固定评测集对比位置达标率、朝向达标率和两项同时达标的成功率。
+
+格式奖励按轨迹计算，`R_total = R_nav × float(format_ok)`。任一轮工具调用解析失败、输出多余正文、工具未知、参数非法或重复、`finish_task` 与其他调用混用，都会让整条轨迹的总分和两个分项归零。后续仍允许纠错。移动受阻、轮数用尽和长度截断本身不算格式错误。环境异常仍按失败批次处理。原始位姿和达标标记保留在 `result.json`。
+
+新 trainer 需要 rollout 返回 `format_ok`。更新前启动的服务需在下一次训练前重启，先运行 `bash rl/scripts/rollout.sh`，再在另一终端运行 `bash rl/scripts/train.sh`。W&B 的 `train/rewards/FormatReward/mean` 是格式通过率。乘法已在 `NavigationReward` 内计算，`FormatReward` 只记录日志，权重为 0。
 
 用 `conda activate space_rl` 进入 RL 环境。已安装 Python 3.12、PyTorch `2.11.0+cu130`、ms-swift `4.6.2`、vLLM `0.23.0` 和 DeepSpeed `0.19.7`，通过 `pip check` 和 H200 基础 CUDA 运算验证。环境位于 `/home/hw139426/workspace/miniconda3/envs/space_rl`，激活后缓存和临时文件写入 `/data4/tmp/space_rl/`。依赖版本见 [requirements-rl.txt](requirements-rl.txt)。
 
@@ -335,7 +339,7 @@ python sft/dataset/navigation.py --num-samples 1
 
 ### SFT 测试集奖励基线
 
-按当前等权重 `linear` 公式，用 12 月 7 日 SFT 批次保存的最终位姿离线重算 240 条轨迹。平均总分为 **0.3126**，中位数为 **0**。First-person 平均 **0.3658**，Top-down 平均 **0.2594**。原批次上限为 50 轮，240 条轨迹均以 `finish_task` 结束，其中 7 条 First-person 轨迹在第 20 轮之后才结束。[SFT 批次结果](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/results.json)
+仅按位姿的 `linear` 公式（未检查历史轨迹格式），用 12 月 7 日 SFT 批次保存的最终位姿离线重算 240 条轨迹。平均总分为 **0.3126**，中位数为 **0**。First-person 平均 **0.3658**，Top-down 平均 **0.2594**。原批次上限为 50 轮，240 条轨迹均以 `finish_task` 结束，其中 7 条 First-person 轨迹在第 20 轮之后才结束。[SFT 批次结果](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/results.json)
 
 | Total Reward | First-person (120) | Top-down (120) | Overall (240) |
 |---|---:|---:|---:|

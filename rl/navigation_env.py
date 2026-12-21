@@ -37,12 +37,12 @@ def _unit(vector) -> np.ndarray:
 
 
 def score_pose(position_error_m: float, direction_error_degrees: float, *, termination: str,
-               reward_mode: str = 'binary') -> dict[str, float]:
-    """Award both components only when finish_task meets both pose thresholds."""
+               reward_mode: str = 'binary', format_ok: bool = True) -> dict[str, float]:
+    """Gate both pose components on a format-valid trajectory and successful final pose."""
     if reward_mode not in REWARD_MODES:
         raise ValueError(f'Unknown navigation reward mode: {reward_mode!r}')
     position_reward = rotation_reward = 0.0
-    if (termination == 'finish_task' and position_error_m <= POSITION_THRESHOLD_M
+    if (format_ok and termination == 'finish_task' and position_error_m <= POSITION_THRESHOLD_M
             and direction_error_degrees <= DIRECTION_THRESHOLD_DEGREES):
         position_reward = rotation_reward = 0.5
         if reward_mode == 'linear':
@@ -50,13 +50,15 @@ def score_pose(position_error_m: float, direction_error_degrees: float, *, termi
             rotation_reward -= 0.10 * (direction_error_degrees / DIRECTION_THRESHOLD_DEGREES)
     return {
         'reward': position_reward + rotation_reward,
+        'format_reward': float(format_ok),
         'position_reward': position_reward,
         'rotation_reward': rotation_reward,
     }
 
 
 def compute_reward(final_camera: dict, target_camera: dict, *, goal_type: str,
-                   termination: str, scene_up=None, reward_mode: str = 'binary') -> dict:
+                   termination: str, scene_up=None, reward_mode: str = 'binary',
+                   format_ok: bool = True) -> dict:
     """Measure the final pose and score the rollout."""
     if goal_type not in GOAL_TYPES:
         raise ValueError(f'Unknown goal type: {goal_type!r}')
@@ -71,7 +73,8 @@ def compute_reward(final_camera: dict, target_camera: dict, *, goal_type: str,
         actual = _unit(final_camera['forward'])
     direction_error = degrees(atan2(np.linalg.norm(np.cross(actual, target)), np.dot(actual, target)))
     return {
-        **score_pose(position_error, direction_error, termination=termination, reward_mode=reward_mode),
+        **score_pose(position_error, direction_error, termination=termination, reward_mode=reward_mode,
+                     format_ok=format_ok),
         'position_error_m': position_error,
         'direction_error_degrees': direction_error,
         'position_ok': position_error <= POSITION_THRESHOLD_M,
@@ -92,6 +95,7 @@ class NavigationEnv:
             **SCENE_CONFIG, **(scene_config or {}), 'render_top_down': False,
             'move_step': MOVE_STEP_M, 'look_step': LOOK_STEP_DEGREES,
         }
+        self.format_ok = True
         self.result: dict | None = None
         self._lifecycle: ExitStack | None = None
 
@@ -127,6 +131,11 @@ class NavigationEnv:
             except Exception as error:
                 self._raise_environment_error(error)
 
+    def _invalid_call(self, reason: str) -> ToolOutput:
+        # Keep the error sticky even if the model recovers on a later turn.
+        self.format_ok = False
+        return ToolOutput(value={'ok': False, 'error': reason})
+
     def execute_tool(self, name: str, arguments: dict) -> ToolOutput:
         """Return the tool payload and any first-person observation messages."""
         if self._lifecycle is None:
@@ -135,20 +144,20 @@ class NavigationEnv:
             return ToolOutput(value={'ok': False, 'error': 'Task already ended'})
         tool = self.tools.get(name)
         if tool is None:
-            return ToolOutput(value={'ok': False, 'error': f'Unknown tool: {name}'})
+            return self._invalid_call(f'Unknown tool: {name}')
         validation_error = next(self._validators[name].iter_errors(arguments), None)
         if validation_error is not None:
-            return ToolOutput(value={'ok': False, 'error': validation_error.message})
+            return self._invalid_call(validation_error.message)
         try:
             json.dumps(arguments, allow_nan=False)
         except (TypeError, ValueError):
-            return ToolOutput(value={'ok': False, 'error': 'Tool arguments must contain finite JSON values'})
+            return self._invalid_call('Tool arguments must contain finite JSON values')
 
         try:
             output = tool.function(**arguments)
         except ValueError as error:
             if tool.terminal:
-                return ToolOutput(value={'ok': False, 'error': str(error)})
+                return self._invalid_call(str(error))
             self._raise_environment_error(error)
         except Exception as error:
             self._raise_environment_error(error)
@@ -174,10 +183,11 @@ class NavigationEnv:
             final = json.loads(image.with_suffix('.json').read_text(encoding='utf-8'))
             reward_mode = self.task.get('reward_mode', 'binary')
             score = compute_reward(final, self.target_camera, goal_type=self.goal_type,
-                                   termination=termination, scene_up=self.task['scene_up'], reward_mode=reward_mode)
+                                   termination=termination, scene_up=self.task['scene_up'],
+                                   reward_mode=reward_mode, format_ok=self.format_ok)
             return self._save_result(termination=termination, status=status, reason=reason,
                                      final_camera=final, target_camera=self.target_camera,
-                                     reward_mode=reward_mode, **score)
+                                     reward_mode=reward_mode, format_ok=self.format_ok, **score)
         except Exception as error:
             self._raise_environment_error(error)
 

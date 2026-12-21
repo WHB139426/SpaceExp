@@ -35,7 +35,7 @@ DEFAULT_RENDER_CONCURRENCY = 2
 if not __package__:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from agent.protocols.qwen import QwenProtocol
+from agent.protocols.qwen import PARAMETER_RE, TOOL_CALL_RE, QwenProtocol
 from rl.navigation_env import GOAL_TYPES, REWARD_MODES, NavigationEnv, score_pose
 from rl.navigation_template import NavigationQwenTemplate
 from rl.prepare_data import build_prompt
@@ -67,6 +67,21 @@ def _observation_payload(result: dict) -> dict:
             for action in result['actions']
         ]
     return {'ok': True, 'result': observation}
+
+
+def _valid_call_format(text: str, message: dict) -> bool:
+    """Catch malformed or duplicate fields silently skipped by the permissive Qwen parser."""
+    calls = message.get('tool_calls', [])
+    if not calls or message.get('content'):
+        return False
+    if len(calls) > 1 and any(call['function']['name'] == 'finish_task' for call in calls):
+        return False
+    for match in TOOL_CALL_RE.finditer(text.split('</think>', 1)[-1]):
+        body = match.group(2)
+        names = [param.group(1).strip() for param in PARAMETER_RE.finditer(body)]
+        if PARAMETER_RE.sub('', body).strip() or len(names) != len(set(names)):
+            return False
+    return True
 
 
 class NavigationScheduler(MultiTurnScheduler):
@@ -116,7 +131,11 @@ class NavigationScheduler(MultiTurnScheduler):
         if not response_choice.token_ids:
             raise RuntimeError('The rollout engine did not return sampled response tokens')
         env = self._env.get()
-        calls = self._protocol.parse(response_choice.message.content).get('tool_calls', [])
+        text = response_choice.message.content
+        message = self._protocol.parse(text)
+        calls = message.get('tool_calls', [])
+        if response_choice.finish_reason != 'length' and not _valid_call_format(text, message):
+            env.format_ok = False
         tool_messages, observations, images = [], [], []
         for call in calls:
             function = call['function']
@@ -145,7 +164,7 @@ class NavigationScheduler(MultiTurnScheduler):
         if env.result is not None:
             diagnostics = {key: env.result[key] for key in (
                 'scene', 'pair_id', 'goal_type', 'termination', 'reward_mode', 'reward',
-                'position_reward', 'rotation_reward',
+                'position_reward', 'rotation_reward', 'format_ok', 'format_reward',
                 'position_error_m', 'direction_error_degrees', 'position_ok', 'direction_ok',
             )}
             return {'done': True, 'rollout_infos': {
@@ -165,17 +184,19 @@ class NavigationReward(ORM):
     score_key = 'reward'
 
     def _score(self, info: dict) -> float | None:
-        # Raw pose errors let the trainer apply its reward to rollouts from an older server.
+        # Recompute the gated reward from raw errors using the training configuration.
         position_error = info.get('position_error_m')
         direction_error = info.get('direction_error_degrees')
         termination = info.get('termination')
+        if not isinstance(info.get('format_ok'), bool):
+            return None
         if not isinstance(termination, str) or not all(
             isinstance(error, (int, float)) and isfinite(error) and error >= 0
             for error in (position_error, direction_error)
         ):
             return None
         scores = score_pose(position_error, direction_error, termination=termination,
-                            reward_mode=TRAINING_REWARD_MODE)
+                            reward_mode=TRAINING_REWARD_MODE, format_ok=info['format_ok'])
         return scores[self.score_key]
 
     def __call__(self, completions, *, rollout_infos=None, **kwargs) -> list[float]:
@@ -188,6 +209,8 @@ class NavigationReward(ORM):
             score = self._score(info)
             if score is None or 'navigation_error' in info:
                 reason = info.get('navigation_error', 'Missing or invalid navigation reward')
+                if 'navigation_error' not in info and not isinstance(info.get('format_ok'), bool):
+                    reason = 'Missing or invalid format_ok. Restart the rollout server with rl/scripts/rollout.sh'
                 errors.append(f"{reason} ({info.get('output_dir', 'rollout directory unavailable')})")
             else:
                 scores.append(float(score))
@@ -203,6 +226,10 @@ class PositionReward(NavigationReward):
 
 class RotationReward(NavigationReward):
     score_key = 'rotation_reward'
+
+
+class FormatReward(NavigationReward):
+    score_key = 'format_reward'
 
 
 class NavigationGRPOTrainer(GRPOTrainer):
@@ -271,4 +298,5 @@ multi_turns[PLUGIN_NAME] = NavigationScheduler
 orms[PLUGIN_NAME] = NavigationReward
 orms['spaceexp_navigation_position'] = PositionReward
 orms['spaceexp_navigation_rotation'] = RotationReward
+orms['spaceexp_navigation_format'] = FormatReward
 TrainerFactory.TRAINER_MAPPING['grpo'] = f'{__name__}.NavigationGRPOTrainer'

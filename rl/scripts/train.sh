@@ -26,13 +26,13 @@ dataset=spaceexp_navigation
 goal_type=mixed
 mix_ratio=0.5  # Probability of a first-person goal per GRPO group.
 seed=42
-rollout_prompts=8
+rollout_prompts=16
 num_generations=8
 temperature=0.7
 top_p=0.95
 reward_mode=linear  # 'linear' or 'binary'.
-reward_funcs=(spaceexp_navigation spaceexp_navigation_position spaceexp_navigation_rotation)
-reward_weights=(1 0 0)  # Optimize the total reward and log both components.
+reward_funcs=(spaceexp_navigation spaceexp_navigation_position spaceexp_navigation_rotation spaceexp_navigation_format)
+reward_weights=(1 0 0 0)  # NavigationReward already includes the format gate.
 
 mini_batch_prompts=4  # One optimizer update per mini-batch.
 batch_size=1  # Completions per training GPU per forward/backward pass.
