@@ -24,7 +24,7 @@ BENCHMARK_JSON = Path(__file__).resolve().parent / 'outputs' / 'sub_benchmark_te
 GOAL_MODE = 'both'  # 'first_person', 'top_down', or 'both'.
 OUTPUT_DIR = Path(__file__).resolve().parent / 'outputs'
 RESUME_DIR = None  # Set to a previous nav_batch_* directory to continue it.
-MAX_CONCURRENT_TASKS = 4
+MAX_CONCURRENT_TASKS = 1
 
 MODEL = "qwen3.5-9b"
 
@@ -491,10 +491,7 @@ def checkpoint(output, tasks, records):
     return summary
 
 
-def main():
-    if type(MAX_CONCURRENT_TASKS) is not int or MAX_CONCURRENT_TASKS < 1:
-        raise ValueError('MAX_CONCURRENT_TASKS must be a positive integer')
-    tasks = load_benchmark()
+def run_metadata():
     settings = {
         'model': MODEL, 'goal_mode': GOAL_MODE,
         'model_config': model_config_snapshot(MODEL_GENERATION_CONFIGS[MODEL]),
@@ -503,14 +500,23 @@ def main():
         'system_prompt': SYSTEM_PROMPT, 'prompt': PROMPT, 'goal_prompts': GOAL_PROMPTS,
     }
     settings = json.loads(json.dumps(settings, allow_nan=False))
+    return {
+        'benchmark': str(Path(BENCHMARK_JSON).resolve()), 'settings': settings,
+        'max_concurrent_tasks': MAX_CONCURRENT_TASKS,
+    }
+
+
+def main(*, retry_errors=False):
+    if type(MAX_CONCURRENT_TASKS) is not int or MAX_CONCURRENT_TASKS < 1:
+        raise ValueError('MAX_CONCURRENT_TASKS must be a positive integer')
+    tasks = load_benchmark()
+    metadata = run_metadata()
+    settings = metadata['settings']
     records = {}
     if RESUME_DIR is None:
         output = Path(OUTPUT_DIR).expanduser().resolve() / f'nav_batch_{MODEL}_{GOAL_MODE}_{datetime.now():%Y%m%d_%H%M%S_%f}'
         output.mkdir(parents=True, exist_ok=False)
-        write_json(output / 'run.json', {
-            'benchmark': str(Path(BENCHMARK_JSON).resolve()), 'settings': settings,
-            'max_concurrent_tasks': MAX_CONCURRENT_TASKS,
-        })
+        write_json(output / 'run.json', metadata)
         write_json(output / 'benchmark.json', tasks)
     else:
         output = Path(RESUME_DIR).expanduser().resolve()
@@ -542,6 +548,8 @@ def main():
                         record['target_camera'] = reference_camera_state(goal, target_image)
                     write_json(path, record)
                 records[task_key(record)] = record
+        if retry_errors:
+            records = {key: record for key, record in records.items() if record['termination'] != 'error'}
     summary = checkpoint(output, tasks, records)
     print(f'Batch model: {MODEL}\nBenchmark: {BENCHMARK_JSON}\nOutput: {output}', flush=True)
     if summary['complete']:
@@ -568,12 +576,17 @@ def main():
                                    / f'{task["id"]}_{MODEL}_{datetime.now():%Y%m%d_%H%M%S_%f}')
                     task_outputs[key] = task_output
                     futures.append(executor.submit(run_task, task, task_output, backend, protocol, stop_event))
+                consecutive_errors = 0
                 for future in as_completed(futures):
                     result = future.result()
                     records[task_key(result)] = result
                     summary = checkpoint(output, tasks, records)
                     progress.update(1)
                     tqdm.write(f'{result["id"]}: {result["status"] or "unreported"} ({result["termination"]})')
+                    if retry_errors:
+                        consecutive_errors = consecutive_errors + 1 if result['termination'] == 'error' else 0
+                        if consecutive_errors >= 3:
+                            raise RuntimeError(f"Three consecutive task errors. Last error: {result['reason']}")
             except BaseException:
                 stop_event.set()
                 active_futures = [future for future in futures if not future.cancel()]
