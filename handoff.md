@@ -1,15 +1,16 @@
 # SpaceExp session handoff
 
-更新于 2026-12-10（America/Los_Angeles）。项目代码在 `/data4/haibo/code/SpaceExp`，场景数据在 `/data4/haibo/data/3D_Env`。
+更新于 2026-12-21（America/Los_Angeles）。项目代码在 `/data4/haibo/code/SpaceExp`，场景数据在 `/data4/haibo/data/3D_Env`。
 
-SpaceExp 用 ARKitScenes、ScanNet 和 ScanNet++ 的视频重建场景研究**图像目标导航**。模型看起点参考帧和目标图，通过工具移动或转动虚拟相机，Blender 返回当前第一视角。目标图可用原视频的第一视角帧，也可用标有目标位置和水平朝向的静态俯视图。项目已经完成 benchmark 构建、模型评测、训练轨迹生成和 Qwen3.5-9B SFT。下一项开发是从这份 SFT 权重出发，用 ms-swift 做在线、多轮、带图像和工具调用的 GRPO。`space_rl` 已安装并通过 GPU 基础验证，`rl/prepare_data.py` 已接入内存数据加载。实现边界及第一次验证顺序见 [RL 交接方案](#11-下一步用-ms-swift-实现多轮-grpo)。
+SpaceExp 用 ARKitScenes、ScanNet 和 ScanNet++ 的视频重建场景研究**图像目标导航**。模型看起点参考帧和目标图，通过工具移动或转动虚拟相机，Blender 返回当前第一视角。目标图可用原视频的第一视角帧，也可用标有目标位置和水平朝向的静态俯视图。项目已经完成 benchmark 构建、模型评测、训练轨迹生成和 Qwen3.5-9B SFT。基于 SFT 权重的在线多轮 GRPO 已跑通，v12 已保存到第 160 步。见 [多轮 GRPO](#11-多轮-grpo) 和 [README 启动与续训](README.md#启动与续训)。
 
-日常运行命令和当前模型总表见 [README](README.md)。查询某次实验的实际参数时，以对应输出目录的 `run.json` 为准。代码入口顶部的参数用于下一次运行。
+导航评测参数查批次的 `run.json`，RL 参数查训练目录的 `args.json`，实际奖励规则还需结合当时的代码和轨迹记录。脚本顶部的参数用于下一次运行。
 
 ## 1. 用户偏好与最近的要求
 
 - 使用中文交流；**所有结果表格使用英文列名、模型名和类别名**。
 - 代码尽量简洁。导航与生成脚本的配置放在文件顶部。SFT 训练路径和超参数集中写在 `sft/scripts/train.sh`，并经 `train.py` 传入 dataset。
+- RL 启动尽量只需 `bash rl/scripts/rollout.sh` 和 `bash rl/scripts/train.sh`。临时验证脚本放在 `/tmp`，不要在项目里添加多余文件。
 - 用户经常亲自修改入口配置、移动文件。不要恢复用户删除或移动的文件，不要重置工作区，不要自行提交、推送或执行 `update.sh`。
 - 有明确授权的工作直接执行，不反复询问确认。不要擅自运行付费 API、全量 benchmark、重建或训练。
 - **不再计算或展示“轨迹中曾到达目标就算成功”的指标（Ever SR）**。用户明确要求忽略它。
@@ -19,6 +20,7 @@ SpaceExp 用 ARKitScenes、ScanNet 和 ScanNet++ 的视频重建场景研究**�
 
 ## 当前 SFT、RL 与评估进度
 
+- [v12](outputs/rl/train/v12-20261220-134504/) 使用联合达标线性奖励和整条轨迹的格式检查。前 160 步的在线成功率为 58.52%，尚无已确认的 RL 固定测试集成绩。
 - 两份完整轨迹清单各有 22,437 条，共 4,114 个场景，按起终点对齐。`benchmark_train_traj_real_multi_step.json` 同时保存真实帧 `frame_path` 和 Blender 图 `render_img_path`，并通过 `task_ids.top_down`、`top_down.goal_image` 支持俯视目标。`benchmark_train_traj_sim_single_step.json` 使用 `image_path`，保存第一视角目标。
 - Multi-step 完整清单已按场景拆分。`outputs/benchmark_sft_train_traj_multi_step.json` 含 17,839 条、3,291 个场景。`outputs/benchmark_rl_train_traj_multi_step.json` 含 4,598 条、823 个场景。两份的场景集合互斥。两份都直接使用 `camera_actions`，当时仅做数据拆分。
 - 当前 `sft/scripts/train.sh` 使用 SFT 子集、`multi_step + render + mixed` 和 `mix_ratio=0.5`。`mixed` 每次读取轨迹时抽取一种目标类型，数据集仍有 17,839 条。当前设置为 2 张 GPU、每卡 batch size 1、梯度累积 8、学习率 `2e-5`。训练已完成 1 个 epoch、1,115 次 optimizer 更新，最终 train loss 为 0.2365。`outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/` 的根目录已导出 `model.safetensors`，并保留 `checkpoint-1115`。
@@ -52,7 +54,7 @@ SpaceExp 用 ARKitScenes、ScanNet 和 ScanNet++ 的视频重建场景研究**�
 | 本地评测模型服务 | `vllm` | vLLM `0.34.0`，各模型启动命令在 README。 |
 | ms-swift 在线 RL | `space_rl`，位于 `/home/hw139426/workspace/miniconda3/envs/space_rl` | Python `3.12.16`、PyTorch `2.11.0+cu130`、vLLM `0.23.0`、ms-swift `4.6.2`、Transformers `5.12.1`、TRL `0.29.1`、DeepSpeed `0.19.7`。按 [requirements-rl.txt](requirements-rl.txt) 安装，`pip check` 通过。 |
 
-`conda activate space_rl` 使用原 Conda 路径。激活变量将临时目录、pip/Conda 下载缓存以及 Hugging Face、vLLM、Triton、TorchInductor 等缓存指向 `/data4/tmp/space_rl/`。曾因根分区空间不足安装失败，迁移下载和解包目录后已完成安装，旧 `/data4/haibo/{conda-envs,conda-pkgs,pip-tmp}` 已清除。此前用正常宿主权限验证了 CUDA 13.0、NVIDIA H200 NVL 上一次张量运算、Qwen3.5 模型类及主要依赖导入、临时目录写入。沙箱检查可能看不到 GPU。RL 环境中的实际 checkpoint 加载、工具交互和训练更新仍待验证。
+`conda activate space_rl` 使用原 Conda 路径。激活变量将临时目录、pip/Conda 下载缓存以及 Hugging Face、vLLM、Triton、TorchInductor 等缓存指向 `/data4/tmp/space_rl/`。曾因根分区空间不足安装失败，迁移下载和解包目录后已完成安装，旧 `/data4/haibo/{conda-envs,conda-pkgs,pip-tmp}` 已清除。此前用正常宿主权限验证了 CUDA 13.0、NVIDIA H200 NVL 上一次张量运算、Qwen3.5 模型类及主要依赖导入、临时目录写入。沙箱检查可能看不到 GPU。已使用 SFT 权重完成在线工具交互、训练更新和完整 checkpoint 保存。
 
 Blender：`/data4/haibo/software/blender/blender-4.5.13-linux-x64/blender`
 
@@ -88,7 +90,7 @@ SpaceExp/
 │   ├── utils/qwen.py           # Qwen 对话编码和监督标签
 │   ├── configs/zero3.json
 │   └── scripts/train.sh
-├── rl/                       # 已实现内存数据加载，rollout 待接入
+├── rl/                       # 内存数据加载、多轮环境、模板、ms-swift 插件及启动脚本
 └── backup/
     ├── main_agent.py
     ├── main_env.py
@@ -287,22 +289,23 @@ Terra top-down 的 120/120 已独立读取源场景 `cameras.json` 和保存的 
 
 官方参考：https://docs.gsplat.studio/main/examples/colmap.html 、https://docs.nerf.studio/nerfology/methods/splat.html 、https://github.com/hbb1/2d-gaussian-splatting 。实际实施前重新核对版本。
 
-## 11. 下一步用 ms-swift 实现多轮 GRPO
+## 11. 多轮 GRPO
 
-`rl/prepare_data.py` 已实现，以下是各文件的分工。初始策略使用 `outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/` 的导出权重。训练循环、loss 和权重同步交给 ms-swift。先用同一任务的两条 rollout 验证环境，再跑一次 optimizer 更新。全量训练待小样本验证完成后启动。
+初始策略使用 `outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/` 的导出权重。训练循环、loss 和权重同步由 ms-swift 4.6.2 处理。GPU 0、1 训练，GPU 2 运行 `swift rollout`，端口 8010。独立评测使用 `vllm serve`。启动和恢复命令见 [README](README.md#启动与续训)。
 
 | File | Responsibility |
 |---|---|
 | `rl/prepare_data.py` | 读取 `outputs/benchmark_rl_train_traj_multi_step.json`，在内存中构建 4,598 条任务。通过 `--external_plugins rl/prepare_data.py --dataset spaceexp_navigation` 接入 ms-swift。保留起点图、两种目标图及构造环境和评分需要的元数据。目标的真实参考帧用于取目标位姿，Top-down 模式给模型的是地图。沿用 SFT 的英文提示、图片顺序和工具定义。参考动作和离线观测留在原清单，动作由当前策略在线生成。 |
 | `rl/navigation_env.py` | 复用 `scene/client.py` 的 `CameraClient`、`reference_camera_state` 和 `agent/tools.py` 的 `create_tools`。处理每个 rollout 的相机、工作目录、动作、Blender 第一视角、终止和位姿奖励。在这里实现 `compute_reward()`。 |
-| `rl/swift_plugin.py` | 注册 `MultiTurnScheduler` 和奖励适配。每个 rollout 由 UUID 区分，执行工具后将状态和新图加入后续对话。通过 `rollout_infos` 将需要的图像、评分和诊断信息交给 trainer。第一版保留完整交互历史，验证模型生成的工具调用、观察和监督 token 的边界。 |
+| `rl/navigation_template.py` | 保留多轮 assistant 的结束 token，避免在 GRPO 中额外监督模板插入的结束符。 |
+| `rl/swift_plugin.py` | 注册 `MultiTurnScheduler` 和奖励适配。每个 rollout 由 UUID 区分，执行工具后将状态和新图加入后续对话。通过 `rollout_infos` 将需要的图像、评分和诊断信息交给 trainer。注册训练模板、分组采样和四个奖励函数。 |
 | `rl/scripts/rollout.sh` | 用 `swift rollout` 启动专用 vLLM 采样服务。脚本顶部放权重路径、GPU、端口、TP、显存占比、上下文长度、`max_turns`、Blender 路径和超时、并行渲染数。 |
 | `rl/scripts/train.sh` | 用 `swift rlhf --rlhf_type grpo` 连接 rollout 服务。脚本顶部放与 rollout 一致的权重、数据和输出路径、训练 GPU、`goal_type`、`mix_ratio`、`seed`、`num_generations`、batch size、梯度累积、学习率、训练步数、DeepSpeed 和保存频率。 |
 
 ### 目标类型与奖励
 
 - `goal_type` 支持 `first_person`、`top_down`、`mixed`。`mixed` 下 `mix_ratio` 默认 0.5，是抽到 First-person 的概率，其余概率给 Top-down。训练时从同一份清单选择目标类型。
-- **在 GRPO 分组前为每组抽一次目标类型**。同组 `num_generations` 条 rollout 必须共享起点、目标图、提示词和评分口径；各自维护独立相机。下次采样到同一对起终点可以重新抽取。实现时核对本机 ms-swift 4.6.2 的数据流，确保分布式 rank 和重复样本一致。逐条在 scheduler 内抽签会使同组成员看到不同的目标。
+- **在 GRPO 分组前为每组抽一次目标类型**。同组 `num_generations` 条 rollout 必须共享起点、目标图、提示词和评分口径；各自维护独立相机。下次采样到同一对起终点可以重新抽取。插件按 rank 顺序汇总任务标识，检查每组成员一致后分配目标。逐条在 scheduler 内抽签会使同组成员看到不同的目标。
 - **位置和朝向必须同时达标才给分**。有效调用 `finish_task` 后，最终三维位置误差 ≤ 0.5 m 和朝向误差 ≤ 30° 分别视为达标。First-person 用三维视线方向，Top-down 用水平朝向。达到轮数上限或模型自行结束时，总分为 0。模型自报的 `success` 只记日志。Blender 超时或崩溃作为环境错误处理，单独记录。评测成功要求有效调用 `finish_task` 且两项均达标。
 - 分别记录位置和朝向达标、最终误差及结束原因。检查朝向达标但位置失败的频率，尤其是原地转向后提前结束。当前方案只对终点给奖励。
 - **`rl/scripts/train.sh` 默认启用终点线性衰减奖励**。在线性模式下，达标时位置分为 `0.50 − 0.10 × d / 0.5`，朝向分为 `0.50 − 0.10 × θ / 30`。设 `reward_mode=binary` 时，两项同时达标后各得 0.5 分。两种模式下只要一项超出阈值，两项奖励及总分均为 0。trainer 使用原始误差和必需的 `format_ok` 标记重算奖励。用固定评测任务对比位置达标率、朝向达标率和完整成功率。
@@ -310,15 +313,31 @@ Terra top-down 的 120/120 已独立读取源场景 `cameras.json` 和保存的 
 - **SFT 测试基线**（仅按位姿计分，未检查历史格式）。对 12 月 7 日的 240 条已保存轨迹按当前等权重线性奖励重算，均分 0.3126，中位数 0，83 条两项均达标，157 条得零分。此前单项达标也给分的线性规则下均分为 0.4727。该批次上限为 50 轮，7 条 First-person 轨迹在第 20 轮之后才结束。[README 评分分布](README.md#sft-测试集奖励基线)
 - `v8` 的训练日志使用此前阈值外也给部分分的规则，位置和朝向分别在 2.5 m 和 90° 归零。同一批 SFT 测试轨迹按那套规则计分时均分为 0.5952。[v8 训练日志](outputs/rl/train/v8-20261216-134058/logging.jsonl)
 
-### 实现与验证顺序
+### v12 训练快照（2026-12-21）
 
-1. 用 `python -m rl.prepare_data --limit 1` 加载少量任务，核对两种目标图、起点图、prompt 和工具 schema。完整清单共 4,598 对起终点。
-2. 用 SFT 导出权重跑 First-person 单题的两条 rollout，再验证 Top-down。首轮按 SFT 的关闭 thinking 设置核对模板和工具调用。检查同组目标一致、两份相机状态独立、每批动作只反馈一张观察图、图像顺序、终止、分项奖励和 Blender 进程清理。
-3. 跑一次 `swift rlhf` 更新，验证权重能同步到 `swift rollout`，然后再调大规模。`num_generations` 是每个任务采样的轨迹条数，`max_turns` 是每条轨迹的交互轮数上限。`vllm serve` 是现有评测入口，GRPO 的 server mode 使用 `swift rollout`。
+[训练参数](outputs/rl/train/v12-20261220-134504/args.json) · [训练日志](outputs/rl/train/v12-20261220-134504/logging.jsonl) · [最新保存点](outputs/rl/train/v12-20261220-134504/last-checkpoint/)
 
-用户希望代码简洁，常调参数一行一个变量写在启动脚本顶部。先按这三个 Python 文件和两个脚本实现。定位框架问题优先读 `space_rl` 里的 ms-swift 4.6.2 源码，重点是 `swift/rollout/multi_turn.py`、`swift/rlhf_trainers/rollout_mixin.py` 和 `grpo_trainer.py`。
+- 截至 step 160/1148，已用 31 小时 7 分，日志峰值显存 132.75 GiB。已保存 `checkpoint-20` 至 `checkpoint-160`，间隔 20 步。后续接手时重新核对日志末行和 `last-checkpoint` 指向。
+- v10 各分项可独立得分。v11 改为两项同时达标，学习率从 `2e-6` 降至 `1e-6`，每次更新从 2 个 prompt 增至 4 个。v12 新增格式乘法奖励，每轮 prompt 从 8 增至 16，推理和环境并发从 8 增至 16，GPU 2 显存预算从 0.75 增至 0.85。v11 和 v12 均用 G = 8、β = 0.005、ε = 0.2 和 `zero3_offload`。多项设置同时变化，无法单独归因。
+- v12 每轮 128 条轨迹，4 次更新。前 40 轮的 5,120 条 `result.json` 重算均值与日志逐轮吻合。导航 SR 按有效 `finish_task` 和终点位姿双达标统计。2,996 条导航成功，其中 1 条格式出错，最终 2,995 条获得非零奖励。格式通过率为 5,117/5,120（99.94%）。
+- 下表每段包含 10 轮采样、1,280 条轨迹。Reward 和 SR 统计采样轮次，KL 和 Entropy 取每次更新的日志均值。`Max Turns` 只计以 `max_steps` 结束的轨迹。
+
+| Steps | Mean Reward | Navigation SR | Format Errors | Max Turns | Mean KL | Mean Entropy |
+|---|---:|---:|---:|---:|---:|---:|
+| 1–40 | 0.4353 | 47.97% | 1 | 27 | 0.00159 | 0.21618 |
+| 41–80 | 0.5347 | 58.36% | 0 | 87 | 0.00589 | 0.21471 |
+| 81–120 | 0.5689 | 62.11% | 0 | 144 | 0.01057 | 0.21185 |
+| 121–160 | 0.6017 | 65.63% | 2 | 114 | 0.01365 | 0.20391 |
+
+### 保存与排查
+
+- v12 每份完整 checkpoint 约 118.46 GiB，8 份约 947.7 GiB。按 `save_total_limit=10` 估算，单个 run 保留的 checkpoint 约占 1.16 TiB，另计 rollout 输出和写入期间的临时峰值。
+- 对保存步 N，用 `elapsed_time[N+1] − elapsed_time[N] − step_time[N+1]` 估计额外等待，含日志和同步开销。前 6 次均值约 110 秒，计入 step 140 后前 7 次均值约 112 秒。快照截止到 160，尚未用 161 的时间差计算第 8 次。以 step 100 为例，模型分片写入约 10 秒，其余写入时间主要花在 DeepSpeed 优化器状态上。
+- W&B 查看 `train/reward`、`train/rewards/FormatReward/mean`、`train/frac_reward_zero_std`、`train/entropy/mean`、`train/kl` 和 `train/clip_ratio/region_mean`。分析 `completions.jsonl` 时按采样轮去重，注意同一批在多次更新间重复出现，核对每轮 128 条及其均分。排查框架行为可读 `space_rl` 中的 `swift/rollout/multi_turn.py`、`swift/rlhf_trainers/rollout_mixin.py` 和 `grpo_trainer.py`。
 
 ### 评测待办
+
+用固定的 `outputs/sub_benchmark_test.json` 评估 RL checkpoint，按与 12 月 7 日 SFT 批次相同的 240 条任务、工具、采样和图像预算比较。SFT 基线为 83/240（34.58%），测试上限 50 轮、温度 1.0，训练上限 20 轮、温度 0.7。在线 SR 和预测值都不能填入实测结果表。关注 First-person 触及轮数上限的比例。训练中 GPU 2 由 rollout 服务占用，部署独立评测服务前重新核对显存余量。
 
 12 月 5 日基座和 12 月 7 日 SFT 的 Qwen3.5-9B 批次工具配置有差异。若要单独量化 SFT 收益，用相同工具、轮数和图像预算评估两组权重，并记录服务实际加载的 checkpoint 路径。
 

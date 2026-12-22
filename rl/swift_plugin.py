@@ -169,7 +169,9 @@ class NavigationScheduler(MultiTurnScheduler):
             )}
             return {'done': True, 'rollout_infos': {
                 **diagnostics, 'finish_reason': response_choice.finish_reason,
-                'images': list(infer_request.images), 'output_dir': str(env.output),
+                # RolloutOutput inlines the reserved "images" field as base64.
+                # Both processes share these files. Preserve the exact prompt/observation order.
+                'image_paths': list(infer_request.images), 'output_dir': str(env.output),
             }}
 
         infer_request.messages.extend(tool_messages + observations)
@@ -233,6 +235,30 @@ class FormatReward(NavigationReward):
 
 
 class NavigationGRPOTrainer(GRPOTrainer):
+    def _postprocess_rollout_outputs(self, samples, outputs):
+        """Restore shared files after HTTP and rank distribution, before template encoding."""
+        results = super()._postprocess_rollout_outputs(samples, outputs)
+        for sample in results:
+            info = sample.rollout_infos
+            if 'navigation_error' in info:
+                continue
+            # Report failures through NavigationReward so all ranks fail together.
+            paths = info.pop('image_paths', None)
+            if not isinstance(paths, list):
+                info['navigation_error'] = 'Missing image_paths. Restart the server with rl/scripts/rollout.sh'
+                continue
+            expected = sum(m['content'].count('<image>') for m in sample.messages if m['role'] == 'user')
+            if len(paths) != expected or paths[:2] != sample.images:
+                info['navigation_error'] = 'Rollout images do not match the prompt or observation count'
+                continue
+            for path in paths:
+                if not isinstance(path, str) or not os.path.isabs(path) or not os.path.isfile(path):
+                    info['navigation_error'] = f'Rollout image unavailable to trainer: {str(path)[:300]}'
+                    break
+            else:
+                sample.images = paths
+        return results
+
     def _prepare_rollout_params(self):
         if not self.args.use_vllm or self.args.vllm_mode != 'server' or self.args.async_generate:
             raise ValueError('SpaceExp GRPO requires vLLM server mode with async_generate disabled on the trainer')

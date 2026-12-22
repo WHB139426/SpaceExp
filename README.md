@@ -2,7 +2,7 @@
 
 SpaceExp 在 ARKitScenes、ScanNet 和 ScanNet++ 的点云重建场景中运行图像目标导航。Agent 根据起点和目标参考图调用相机工具，Blender 按请求返回第一视角观察。目标可以是第一视角帧或俯视地图，`camera_actions` 接收单项或多项动作。
 
-两套训练轨迹各包含 22,437 对相同的起终点。Multi-step 数据支持第一视角和俯视目标，已按场景拆为 17,839 条 SFT 轨迹和 4,598 条 RL 轨迹。Qwen3.5-9B 的 `multi_step + render + mixed` 训练已完成 1,115 步并导出权重，评测成功数为 First-person 48/120、Top-down 35/120。多轮 GRPO 的环境已安装，导航 rollout 和训练接入待实现。项目进度与交接细节见 [handoff.md](handoff.md)。
+两套训练轨迹各包含 22,437 对相同的起终点。Multi-step 数据支持第一视角和俯视目标，已按场景拆为 17,839 条 SFT 轨迹和 4,598 条 RL 轨迹。Qwen3.5-9B 的 `multi_step + render + mixed` 训练已完成 1,115 步并导出权重，评测成功数为 First-person 48/120、Top-down 35/120。[多轮 GRPO](#多轮-grpo) 已接入在线导航，v12 已保存到第 160 步（2026-12-21 快照）。项目进度与交接细节见 [handoff.md](handoff.md)。
 
 | Purpose | Conda Environment | Dependencies |
 |---|---|---|
@@ -321,9 +321,44 @@ bash sft/scripts/train.sh
 python sft/dataset/navigation.py --num-samples 1
 ```
 
-## 多轮 GRPO（计划）
+## 多轮 GRPO
 
-从 [Qwen3.5-9B SFT 导出权重](outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/) 开始，用 [RL 数据清单](outputs/benchmark_rl_train_traj_multi_step.json) 的 4,598 对起终点做在线训练。模型生成 `camera_actions`，Blender 返回动作执行后的一张第一视角图。采样服务计划由 `swift rollout` 启动，训练通过 `swift rlhf --rlhf_type grpo` 连接。
+从 [Qwen3.5-9B SFT 导出权重](outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/) 开始，用 [RL 清单](outputs/benchmark_rl_train_traj_multi_step.json) 中 823 个场景的 4,598 对起终点进行在线训练。[数据加载器](rl/prepare_data.py) 直接在内存中构建数据集。模型调用相机工具，Blender 在每批动作执行后返回一张第一视角图。
+
+### 启动与续训
+
+从项目根目录分别在两个终端运行。脚本会自动激活 `space_rl`，常用参数集中在各自脚本顶部。先启动 [rollout 服务](rl/scripts/rollout.sh)，待 `127.0.0.1:8010/health` 返回 `{"status":"ok"}` 后再启动 [训练](rl/scripts/train.sh)。
+
+```bash
+# Terminal 1
+bash rl/scripts/rollout.sh
+```
+
+```bash
+# Terminal 2
+bash rl/scripts/train.sh
+```
+
+单独运行训练脚本默认从 SFT 新开一次训练。要恢复中断的 v12，在第二个终端改用下面的命令。`last-checkpoint` 指向该 run 最近一次保存的完整 checkpoint。恢复前确认路径和训练配置与目标实验一致。
+
+```bash
+bash rl/scripts/train.sh --resume_from_checkpoint outputs/rl/train/v12-20261220-134504/last-checkpoint
+```
+
+### 训练配置与日志
+
+- GPU 0、1 用 BF16 和 `zero3_offload` 训练，冻结视觉编码器和对齐层。GPU 2 运行 `swift rollout`，显存利用率预算 0.85，vLLM 序列和活跃环境并发上限均为 16。每条轨迹最多 20 轮，上下文上限 65,536 tokens。
+- 每轮采样 16 个 prompt，每个生成 8 条轨迹，共 128 条。每次更新使用 4 个 prompt 对应的 32 条轨迹。每卡微批次为 1，两卡梯度累积 16 次，每轮更新 4 次。一个 epoch 共 1,148 次更新。
+- 恒定学习率 `1e-6`，温度 0.7，top-p 0.95，裁剪阈值 ε = 0.2，KL 系数 β = 0.005，`num_iterations=1`。KL 单独计入 loss，日志中的 reward 不扣 KL。
+- 每次训练在 `outputs/rl/train/vN-时间戳/` 保存 `args.json`、`logging.jsonl` 和 `completions.jsonl`。W&B 项目默认为 `SpaceExp`。v12 的 reward 每轮采样记录一次（step 1、5、9…），每个点是 128 条轨迹的均值。按采样轮统计时避免重复计入同一批轨迹。单条终点误差、格式标记和结束原因保存在 `outputs/rl/rollouts/<uuid>/result.json`。
+
+### Checkpoint 保存
+
+每 20 步保存一次，保留最近 10 份。`save_only_model=false` 会保存模型、DeepSpeed 优化器状态、调度器及随机数状态，支持续训。v12 每份约 **118.46 GiB**，其中 BF16 模型权重约 17.53 GiB。10 份约 **1.16 TiB**，还需为写入新 checkpoint 和 rollout 图像预留空间。
+
+2026-12-21 已核对 [v12 日志](outputs/rl/train/v12-20261220-134504/logging.jsonl)。前 7 次保存（step 20–140）平均额外耗时约 **112 秒**，范围 107–123 秒。估算方法和训练阶段统计见 [RL 交接记录](handoff.md#11-多轮-grpo)。
+
+### 目标与奖励
 
 混合目标训练中，`mix_ratio` 默认 0.5，表示选第一视角目标的概率。同组 rollout 共用一次目标选择，各自维护独立相机。只有有效调用 `finish_task` 且最终三维位置误差 ≤ 0.5 m、朝向误差 ≤ 30° 同时成立时才给分。任一项超出阈值时，两项奖励和总分均为 0。俯视目标按水平朝向评分。达到轮数上限或模型自行结束时，总分为 0。
 
@@ -331,11 +366,11 @@ python sft/dataset/navigation.py --num-samples 1
 
 格式奖励按轨迹计算，`R_total = R_nav × float(format_ok)`。任一轮工具调用解析失败、输出多余正文、工具未知、参数非法或重复、`finish_task` 与其他调用混用，都会让整条轨迹的总分和两个分项归零。后续仍允许纠错。移动受阻、轮数用尽和长度截断本身不算格式错误。环境异常仍按失败批次处理。原始位姿和达标标记保留在 `result.json`。
 
-新 trainer 需要 rollout 返回 `format_ok`。更新前启动的服务需在下一次训练前重启，先运行 `bash rl/scripts/rollout.sh`，再在另一终端运行 `bash rl/scripts/train.sh`。W&B 的 `train/rewards/FormatReward/mean` 是格式通过率。乘法已在 `NavigationReward` 内计算，`FormatReward` 只记录日志，权重为 0。
+trainer 要求 rollout 返回 `format_ok`。如果旧服务缺少该字段，需在新训练前重启服务。W&B 的 `train/rewards/FormatReward/mean` 是格式通过率。乘法已在 `NavigationReward` 内计算，`FormatReward` 只记录日志，权重为 0。
 
 用 `conda activate space_rl` 进入 RL 环境。已安装 Python 3.12、PyTorch `2.11.0+cu130`、ms-swift `4.6.2`、vLLM `0.23.0` 和 DeepSpeed `0.19.7`，通过 `pip check` 和 H200 基础 CUDA 运算验证。环境位于 `/home/hw139426/workspace/miniconda3/envs/space_rl`，激活后缓存和临时文件写入 `/data4/tmp/space_rl/`。依赖版本见 [requirements-rl.txt](requirements-rl.txt)。
 
-[rl/prepare_data.py](rl/prepare_data.py) 将原始清单直接载入内存。训练入口可用 `--external_plugins rl/prepare_data.py --dataset spaceexp_navigation` 注册并读取数据。用 `python -m rl.prepare_data --limit 1` 可以单独验证加载。导航 rollout 接入后，先验证同一任务的两条独立 rollout，再跑一次 GRPO 更新并验证权重同步。文件分工见 [RL 交接方案](handoff.md#11-下一步用-ms-swift-实现多轮-grpo)。
+在 `space_rl` 环境中可用 `python -m rl.prepare_data --limit 1` 单独验证数据加载。
 
 ### SFT 测试集奖励基线
 
