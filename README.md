@@ -2,7 +2,7 @@
 
 SpaceExp 在 ARKitScenes、ScanNet 和 ScanNet++ 的点云重建场景中运行图像目标导航。Agent 根据起点和目标参考图调用相机工具，Blender 按请求返回第一视角观察。目标可以是第一视角帧或俯视地图，`camera_actions` 接收单项或多项动作。
 
-两套训练轨迹各包含 22,437 对相同的起终点。Multi-step 数据支持第一视角和俯视目标，已按场景拆为 17,839 条 SFT 轨迹和 4,598 条 RL 轨迹。Qwen3.5-9B 的 `multi_step + render + mixed` 训练已完成 1,115 步并导出权重，评测成功数为 First-person 48/120、Top-down 35/120。[多轮 GRPO](#多轮-grpo) 已接入在线导航，v12 已保存到第 160 步（2026-12-21 快照）。项目进度与交接细节见 [handoff.md](handoff.md)。
+两套训练轨迹各包含 22,437 对相同的起终点。Multi-step 数据支持第一视角和俯视目标，已按场景拆为 17,839 条 SFT 轨迹和 4,598 条 RL 轨迹。Qwen3.5-9B 的 `multi_step + render + mixed` 训练已完成 1,115 步并导出权重，评测成功数为 First-person 48/120、Top-down 35/120。[多轮 GRPO](#多轮-grpo) 的 [RL-220](outputs/rl/eval/v13-20261221-221711/checkpoint-220/) 在相同测试集上成功 **156/240（65.00%）**，比 SFT 的 83/240（34.58%）提高 **30.42 个百分点**。项目进度与交接细节见 [handoff.md](handoff.md)。
 
 | Purpose | Conda Environment | Dependencies |
 |---|---|---|
@@ -19,7 +19,7 @@ python main_nav.py
 python main_nav_batch.py
 ```
 
-`main_nav.py` 当前选择 Qwen3.8-Flash-Next（上限 50 轮），`main_nav_batch.py` 当前选择 Muse-Glimmer-30B（上限 30 轮）。两者的历史图片预算均为 7 张。选择本地模型时先启动对应的 vLLM 服务。选择 GPT 时设置 `OPENAI_API_KEY`，通过 Responses API 调用。各模型的 backend 和 protocol 在 `agent/protocols/__init__.py` 注册。`verbose=True` 打印每轮工具调用、可用推理摘要和 token usage。分析历史批次时，以该批次的 `run.json` 为准。
+`main_nav.py` 当前选择 Qwen3.8-Flash-Next（上限 50 轮），`main_nav_batch.py` 当前选择 Qwen3.5-9B（关闭 thinking，上限 50 轮，任务并发 1）。两者的历史图片预算均为 7 张。选择本地模型时先启动对应的 vLLM 服务。选择 GPT 时设置 `OPENAI_API_KEY`，通过 Responses API 调用。各模型的 backend 和 protocol 在 `agent/protocols/__init__.py` 注册。`verbose=True` 打印每轮工具调用、可用推理摘要和 token usage。分析历史批次时，以该批次的 `run.json` 为准。
 
 GLM 和 DeepSeek 的推理配置及工具协议参考 `../AgentHarness/protocols/`，仅迁入模型协议，共用现有相机工具、图像历史管理和 agent loop。
 在对应导航入口选择 `MODEL`，通过该模型的 `server_config` 配置服务。
@@ -201,6 +201,8 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Qwen3.5-9B (SFT) | Off | First-person | 40.00% (48/120) | 47.50% (19/40) | 35.00% (14/40) | 37.50% (15/40) | 0.92 m | 31.36° | 12.13 | 12.08 | 40.50 |
 | Qwen3.5-9B (SFT) | Off | Top-down | 29.17% (35/120) | 37.50% (15/40) | 35.00% (14/40) | 15.00% (6/40) | 1.05 m | 44.98° | 8.88 | 8.23 | 27.50 |
+| Qwen3.5-9B (RL-220) | Off | First-person | 71.67% (86/120) | 67.50% (27/40) | 77.50% (31/40) | 70.00% (28/40) | 0.60 m | 18.45° | 15.06 | 12.08 | 51.83 |
+| Qwen3.5-9B (RL-220) | Off | Top-down | 58.33% (70/120) | 62.50% (25/40) | 62.50% (25/40) | 50.00% (20/40) | 0.48 m | 22.78° | 10.08 | 9.56 | 32.33 |
 | Qwen3.5-9B | Off | First-person | 2.50% (3/120) | 5.00% (2/40) | 2.50% (1/40) | 0.00% (0/40) | 1.87 m | 61.09° | 20.63 | 10.00 | 28.23 |
 | Qwen3.5-9B | Off | Top-down | 0.00% (0/120) | 0.00% (0/40) | 0.00% (0/40) | 0.00% (0/40) | 1.99 m | 82.38° | 14.21 | — | 14.78 |
 | Qwen3.5-9B | On | First-person | 0.83% (1/120) | 0.00% (0/40) | 2.50% (1/40) | 0.00% (0/40) | 2.12 m | 72.72° | 17.17 | 23.00 | 30.33 |
@@ -229,6 +231,8 @@ GOAL_MODE = 'first_person'  # 'first_person', 'top_down', or 'both'.
 | Muse-Glimmer-30B | XHigh | Top-down | 1.67% (2/120) | 0.00% (0/40) | 5.00% (2/40) | 0.00% (0/40) | 1.82 m | 85.48° | 26.64 | 16.50 | 27.42 |
 | Nemotron 3.5 Super VL | Medium | First-person | 5.83% (7/120) | 10.00% (4/40) | 0.00% (0/40) | 7.50% (3/40) | 1.83 m | 67.11° | 28.53 | 14.43 | 17.57 |
 | Nemotron 3.5 Super VL | Medium | Top-down | 3.33% (4/120) | 2.50% (1/40) | 2.50% (1/40) | 5.00% (2/40) | 1.89 m | 86.68° | 32.89 | 22.00 | 14.35 |
+
+12 月 22 日的 [RL-220 评测](outputs/rl/eval/v13-20261221-221711/checkpoint-220/results.json) 与 12 月 7 日的 SFT 基线使用相同的任务清单和评测设置。按最终位姿判定，First-person 多成功 38 条，Top-down 多成功 35 条。两批都成功 63 条，仅 RL 成功 93 条，仅 SFT 成功 20 条，两批都失败 64 条。RL 的 237 条自报成功中有 156 条达标，另有 3 条 First-person 任务达到 50 轮上限。复算时使用最终相机和目标相机，避免直接引用 `summary.json` 的自报成功率。
 
 12 月 3–5 日的三组批次同时开放 `camera_action` 和 `camera_actions`。12 月 7 日的微调批次只开放统一后的 `camera_actions`，其中 2,040 次调用均包含 4 个动作。该批次以 `finish_task(success)` 结束全部 240 条任务，客观判定成功 83 条。批次记录保存服务名和地址，微调身份由用户确认，具体服务权重路径待核实。[Flash-Next 批次](outputs/nav_batch_qwen3.8-flash-next_both_20261203_191953_888092/) · [27B 批次](outputs/nav_batch_qwen3.8-27b_both_20261204_104246_920833/) · [12-05 9B 批次](outputs/nav_batch_qwen3.5-9b_both_20261205_122336_665012/) · [12-07 9B SFT 批次](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/)
 
@@ -339,18 +343,31 @@ bash rl/scripts/rollout.sh
 bash rl/scripts/train.sh
 ```
 
-单独运行训练脚本默认从 SFT 新开一次训练。要恢复中断的 v12，在第二个终端改用下面的命令。`last-checkpoint` 指向该 run 最近一次保存的完整 checkpoint。恢复前确认路径和训练配置与目标实验一致。
+单独运行训练脚本默认从 SFT 新开一次训练。v13 从 v12 的 `checkpoint-160` 续训。若 v13 中断，在第二个终端用以下命令从 v13 恢复。`last-checkpoint` 指向该 run 最近一次保存的完整 checkpoint。恢复前确认路径和训练配置与目标实验一致。
 
 ```bash
-bash rl/scripts/train.sh --resume_from_checkpoint outputs/rl/train/v12-20261220-134504/last-checkpoint
+bash rl/scripts/train.sh --resume_from_checkpoint outputs/rl/train/v13-20261221-221711/last-checkpoint
 ```
 
 ### 训练配置与日志
 
-- GPU 0、1 用 BF16 和 `zero3_offload` 训练，冻结视觉编码器和对齐层。GPU 2 运行 `swift rollout`，显存利用率预算 0.85，vLLM 序列和活跃环境并发上限均为 16。每条轨迹最多 20 轮，上下文上限 65,536 tokens。
+- GPU 0、1 用 BF16 和 `zero3_offload` 训练，冻结视觉编码器和对齐层。GPU 2 运行 `swift rollout`，显存利用率预算 0.75，vLLM 序列和活跃环境并发上限均为 16。每条轨迹最多 20 轮，上下文上限 65,536 tokens。
 - 每轮采样 16 个 prompt，每个生成 8 条轨迹，共 128 条。每次更新使用 4 个 prompt 对应的 32 条轨迹。每卡微批次为 1，两卡梯度累积 16 次，每轮更新 4 次。一个 epoch 共 1,148 次更新。
 - 恒定学习率 `1e-6`，温度 0.7，top-p 0.95，裁剪阈值 ε = 0.2，KL 系数 β = 0.005，`num_iterations=1`。KL 单独计入 loss，日志中的 reward 不扣 KL。
-- 每次训练在 `outputs/rl/train/vN-时间戳/` 保存 `args.json`、`logging.jsonl` 和 `completions.jsonl`。W&B 项目默认为 `SpaceExp`。v12 的 reward 每轮采样记录一次（step 1、5、9…），每个点是 128 条轨迹的均值。按采样轮统计时避免重复计入同一批轨迹。单条终点误差、格式标记和结束原因保存在 `outputs/rl/rollouts/<uuid>/result.json`。
+- 每次训练在 `outputs/rl/train/vN-时间戳/` 保存 `args.json`、`logging.jsonl` 和 `completions.jsonl`。W&B 项目默认为 `SpaceExp`。v12 和 v13 的 reward 每轮采样记录一次（step 1、5、9…），每个点是 128 条轨迹的均值。按采样轮统计时避免重复计入同一批轨迹。单条终点误差、格式标记和结束原因保存在 `outputs/rl/rollouts/<uuid>/result.json`。
+
+### RL 批量评测
+
+在项目根目录运行 [eval.sh](rl/scripts/eval.sh)。脚本自动激活 `spatial_agent`，调用 `vllm` 环境中的服务程序，按 **220 → 180 → 140 → 100 → 60 → 20** 串行评测，无需手动部署权重。
+
+```bash
+bash rl/scripts/eval.sh
+```
+
+- 输入为 `outputs/sub_benchmark_test.json`，每个 checkpoint 跑 240 条任务。使用 Qwen3.5-9B、thinking Off、温度 1.0、最多 50 轮、7 张会话图片和单任务并发。可先用 `bash rl/scripts/eval.sh --check` 检查输入、权重和服务。
+- GPU 2 上的评测服务使用 8001 端口、显存预算 0.18、上下文 65,536、并发序列 1 和 eager 模式。训练 rollout 使用 8010。共享 GPU 时两者争用算力，启动前检查空闲显存。若 8001 已有服务，脚本仅接管核对通过的本次 220 服务，切换时会关闭它。
+- 结果保存到 `outputs/rl/eval/<训练目录>/checkpoint-<步数>/`。220、180 对应 `v13-20261221-221711`，其余四个对应 `v12-20261220-134504`。每批 `run.json` 记录权重路径，`benchmark.json` 保存任务快照。由脚本启动的服务写入该批的 `vllm.log`。
+- 中断后重新运行同一命令。脚本检查任务和设置，跳过完整无异常的批次，继续未完成任务并重试 `error`。连续 3 条任务报错或补跑后仍有错误会停止。正常的导航失败保留在分母中。
 
 ### Checkpoint 保存
 

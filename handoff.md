@@ -1,10 +1,44 @@
 # SpaceExp session handoff
 
-更新于 2026-12-21（America/Los_Angeles）。项目代码在 `/data4/haibo/code/SpaceExp`，场景数据在 `/data4/haibo/data/3D_Env`。
+## 新 session 先读这里
 
-SpaceExp 用 ARKitScenes、ScanNet 和 ScanNet++ 的视频重建场景研究**图像目标导航**。模型看起点参考帧和目标图，通过工具移动或转动虚拟相机，Blender 返回当前第一视角。目标图可用原视频的第一视角帧，也可用标有目标位置和水平朝向的静态俯视图。项目已经完成 benchmark 构建、模型评测、训练轨迹生成和 Qwen3.5-9B SFT。基于 SFT 权重的在线多轮 GRPO 已跑通，v12 已保存到第 160 步。见 [多轮 GRPO](#11-多轮-grpo) 和 [README 启动与续训](README.md#启动与续训)。
+**交接快照为 2026-12-22 18:11（America/Los_Angeles）。** 项目根目录是 `/data4/haibo/code/SpaceExp`，场景数据在 `/data4/haibo/data/3D_Env`。下面的相对路径都从项目根目录算起。接手时先刷新进度，再回答用户。
 
-导航评测参数查批次的 `run.json`，RL 参数查训练目录的 `args.json`，实际奖励规则还需结合当时的代码和轨迹记录。脚本顶部的参数用于下一次运行。
+**研究目标**是让多模态模型根据目标图在重建的室内场景中导航。模型用相机工具移动、转向和结束任务，Blender 返回第一视角观察。每对起终点有两种目标图，First-person 是目标视角照片，Top-down 是标出位置和朝向的俯视图。场景重建、benchmark、基座评测和 Qwen3.5-9B 的 SFT 已完成。当前研究问题是 **GRPO 能否提高固定测试集成功率，以及收益集中在哪些训练阶段**。
+
+### 正在进行的两条工作线
+
+- **训练**。已确认 GPU 0、1 的训练进程和 GPU 2 的 rollout 服务（8010）在运行。v13 的日志和最近保存点均到 **260/1148**。v12 和 v13 属于同一次实验，v13 从 v12 的 `checkpoint-160` 恢复。画曲线时用 v12 的 1–160 步接 v13 的 161 步起，丢弃 v12 重复的 161–164 步。每 4 步采样一次，每轮 16 个 prompt × 8 条轨迹。训练奖励要求终点双达标，达标区间内线性衰减，整条轨迹任一轮格式错误即归零。[训练配置与中断记录](#11-多轮-grpo)
+- **独立评测**。GPU 2 同时运行评测服务（8001）。`rl/scripts/eval.sh` 按 **220 → 180 → 140 → 100 → 60 → 20** 自动切换权重。220 已完成，180 已启动，后四个排队。220、180 来自 v13，其余来自 v12。结果在 `outputs/rl/eval/<训练目录>/checkpoint-<步数>/`，与训练权重目录 `outputs/rl/train/` 分开。旧的手动 220 批次已删除。[评测交接](#rl-评测交接)
+
+| Model | First-person SR | Top-down SR | Overall SR |
+|---|---:|---:|---:|
+| [Qwen3.5-9B (SFT)](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/) | 40.00% (48/120) | 29.17% (35/120) | 34.58% (83/240) |
+| [Qwen3.5-9B (RL-220)](outputs/rl/eval/v13-20261221-221711/checkpoint-220/) | 71.67% (86/120) | 58.33% (70/120) | 65.00% (156/240) |
+
+两批使用同一份测试集及相同评测设置，RL-220 提高 **30.42 个百分点**。成功要求 `finish_task`、最终位置误差 ≤ 0.5 m、朝向误差 ≤ 30° 三者同时成立。**不要把 `summary.json` 的自报成功率当成 SR**。例如 RL-220 的自报值是 98.75%。按[评分与复算](#评分与复算)读取 `results.json`。目前只有一个 RL 测试点，尚不能判断最佳步数或是否饱和。
+
+### 接手时先只读核对
+
+```bash
+cd /data4/haibo/code/SpaceExp
+ls -dt outputs/rl/train/v*/ | head -3
+tail -n 1 outputs/rl/train/v13-20261221-221711/logging.jsonl
+readlink -f outputs/rl/train/v13-20261221-221711/last-checkpoint
+python3 - <<'PYTHON'
+import json
+from pathlib import Path
+for path in sorted(Path('outputs/rl/eval').glob('*/checkpoint-*/summary.json')):
+    s = json.loads(path.read_text())
+    print(path.parent, s['finished'], '/', s['total'], s['termination_counts'])
+PYTHON
+```
+
+若已有更新的 run，先检查其 `args.json` 的 `resume_from_checkpoint`，确认是否延续本实验。训练参数以各 run 的 `args.json`、当时代码和轨迹为准，评测权重和配置查各批的 `run.json`。脚本顶部参数可能已经变化。
+
+**下一步**是核对新完成的评测批次，按第 7 节复算后更新 [README 总表](README.md#导航评估) 和本交接快照。等六批齐全后按 SFT、20、60、100、140、180、220 排列，比较两个目标类型、距离分组、终点误差和轮数，再对齐训练 reward 曲线。不要把在线训练 SR 填入测试表。
+
+接手无需重新启动任何进程。若发现进度不变，先检查宿主机进程、训练日志和当前评测目录的 `vllm.log`。仅在用户要求恢复且确认原进程已退出后，参考 [训练续跑](README.md#启动与续训) 或 [评测续跑](README.md#rl-批量评测)。直接执行 `bash rl/scripts/train.sh` 默认从 SFT 新开训练。
 
 ## 1. 用户偏好与最近的要求
 
@@ -18,9 +52,8 @@ SpaceExp 用 ARKitScenes、ScanNet 和 ScanNet++ 的视频重建场景研究**�
 - 导航入口各自维护任务配置。SFT 数据集位于 `sft/dataset/navigation.py`，可独立运行检查样本。
 - 聊天中的总表用英文表头，First-person 和 Top-down 并排，同一模型的各推理档位放相邻行。两侧均显示 Overall Success、Near、Medium、Far、Avg. Position Error、Avg. Direction Error、Avg. Steps。`Avg. Steps (Success)` 和 `Avg. Actions` 只在 README 明细或单独分析时保留。新一轮从 2026-12-03 开始，历史 First-person 结果与旧四模型表均保留原口径。
 
-## 当前 SFT、RL 与评估进度
+## 数据、SFT 与历史评测背景
 
-- [v12](outputs/rl/train/v12-20261220-134504/) 使用联合达标线性奖励和整条轨迹的格式检查。前 160 步的在线成功率为 58.52%，尚无已确认的 RL 固定测试集成绩。
 - 两份完整轨迹清单各有 22,437 条，共 4,114 个场景，按起终点对齐。`benchmark_train_traj_real_multi_step.json` 同时保存真实帧 `frame_path` 和 Blender 图 `render_img_path`，并通过 `task_ids.top_down`、`top_down.goal_image` 支持俯视目标。`benchmark_train_traj_sim_single_step.json` 使用 `image_path`，保存第一视角目标。
 - Multi-step 完整清单已按场景拆分。`outputs/benchmark_sft_train_traj_multi_step.json` 含 17,839 条、3,291 个场景。`outputs/benchmark_rl_train_traj_multi_step.json` 含 4,598 条、823 个场景。两份的场景集合互斥。两份都直接使用 `camera_actions`，当时仅做数据拆分。
 - 当前 `sft/scripts/train.sh` 使用 SFT 子集、`multi_step + render + mixed` 和 `mix_ratio=0.5`。`mixed` 每次读取轨迹时抽取一种目标类型，数据集仍有 17,839 条。当前设置为 2 张 GPU、每卡 batch size 1、梯度累积 8、学习率 `2e-5`。训练已完成 1 个 epoch、1,115 次 optimizer 更新，最终 train loss 为 0.2365。`outputs/sft/Qwen3.5-9B-nav-multi_step-render-mixed-0.5/` 的根目录已导出 `model.safetensors`，并保留 `checkpoint-1115`。
@@ -108,8 +141,8 @@ SpaceExp/
 最近检查到的配置（用户可能继续修改，以实际顶部配置为准）：
 
 - `main_nav.py` 使用 `MODEL='qwen3.8-flash-next'` 和 `GOAL_MODE='both'`。从 `outputs/sub_benchmark_test.json` 抽一对，同一对的两个模式分别新建环境执行。
-- `main_nav_batch.py` 使用 `MODEL='muse-glimmer-30b'` 和 `GOAL_MODE='both'`，同样读取 subset，`RESUME_DIR=None`。下一次启动的 `reasoning_strength` 以文件顶部为准。
-- 单任务入口 `max_steps=50`，批量入口 `max_steps=30`。两者图片预算为 7，保留起点和目标图，`preserve_prompt_images=True`、`verbose=True`。
+- `main_nav_batch.py` 使用 `MODEL='qwen3.5-9b'` 和 `GOAL_MODE='both'`，同样读取 subset，`RESUME_DIR=None`、`MAX_CONCURRENT_TASKS=1`、`enable_thinking=False`。
+- 单任务和批量入口都是 `max_steps=50`。两者图片预算为 7，保留起点和目标图，`preserve_prompt_images=True`、`verbose=True`。
 - 批量输出有 `run.json`、实际任务快照 `benchmark.json`、`results.json`、`summary.json` 和每条任务的 `tasks/`。`RESUME_DIR` 校验任务和配置，跳过已记录的成功、失败和 error，继续中断或尚无结果的任务。`summary.json` 里的 `complete` 表示所有任务都有记录，可能包含大量报错。
 
 ## 4. 模型、历史和工具
@@ -201,11 +234,12 @@ DeepSeek 本地 checkpoint 48 shards 合计约 475.25 GiB，其中 Engram 表及
 
 ## 7. 评估规则与当前总表
 
-新一轮评测表在 [README 导航评估](README.md#导航评估)。当前共 15 组评测，批次目录可从表下说明定位。最近需要接续的记录如下。
+新一轮评测表在 [README 导航评估](README.md#导航评估)。当前共 16 组评测，批次目录可从表下说明定位。最近需要接续的记录如下。
 
 | Model | Reasoning Effort | First-person | Top-down | Run Notes |
 |---|---|---:|---:|---|
 | Qwen3.5-9B (SFT) | Off | 48/120 | 35/120 | [12 月 7 日批次](outputs/nav_batch_qwen3.5-9b_both_20261207_102416_130021/) 是当前 SFT 评测基线。 |
+| Qwen3.5-9B (RL-220) | Off | 86/120 | 70/120 | [12 月 22 日批次](outputs/rl/eval/v13-20261221-221711/checkpoint-220/) 全部完成，无异常，3 条 First-person 达 50 轮上限。 |
 | Qwen3.5-9B | On | 1/120 | 1/120 | [12 月 15 日批次](outputs/nav_batch_qwen3.5-9b_both_20261215_134806_449950/) 开启 thinking，50 轮上限。两组各 3 条达到输出 token 上限，计入分母。 |
 | Qwen3.8-27B | Low | 13/120 | 0/120 | [12 月 9 日批次](outputs/nav_batch_qwen3.8-27b_both_20261209_093406_856913/) 使用 30 轮及统一动作工具，无报错。 |
 | Qwen3.8-27B | XHigh | 27/120 | 5/120 | [12 月 9 日批次](outputs/nav_batch_qwen3.8-27b_both_20261209_093527_533852/) 与 Low 使用相同轮数和工具配置。2 条 Top-down 达输出上限，计入分母。 |
@@ -301,6 +335,7 @@ Terra top-down 的 120/120 已独立读取源场景 `cameras.json` 和保存的 
 | `rl/swift_plugin.py` | 注册 `MultiTurnScheduler` 和奖励适配。每个 rollout 由 UUID 区分，执行工具后将状态和新图加入后续对话。通过 `rollout_infos` 将需要的图像、评分和诊断信息交给 trainer。注册训练模板、分组采样和四个奖励函数。 |
 | `rl/scripts/rollout.sh` | 用 `swift rollout` 启动专用 vLLM 采样服务。脚本顶部放权重路径、GPU、端口、TP、显存占比、上下文长度、`max_turns`、Blender 路径和超时、并行渲染数。 |
 | `rl/scripts/train.sh` | 用 `swift rlhf --rlhf_type grpo` 连接 rollout 服务。脚本顶部放与 rollout 一致的权重、数据和输出路径、训练 GPU、`goal_type`、`mix_ratio`、`seed`、`num_generations`、batch size、梯度累积、学习率、训练步数、DeepSpeed 和保存频率。 |
+| `rl/scripts/eval.sh` | 从测试清单创建独立批次，通过 8001 串行部署各 checkpoint，调用 `main_nav_batch.py` 并保存结果。 |
 
 ### 目标类型与奖励
 
@@ -329,15 +364,29 @@ Terra top-down 的 120/120 已独立读取源场景 `cameras.json` 和保存的 
 | 81–120 | 0.5689 | 62.11% | 0 | 144 | 0.01057 | 0.21185 |
 | 121–160 | 0.6017 | 65.63% | 2 | 114 | 0.01365 | 0.20391 |
 
+### v12 中断与 v13 续训（2026-12-22）
+
+- v12 完成第 164 步，下一轮接收 rollout 响应时出现 `ChunkedEncodingError / IncompleteRead`。当时响应约 2.02 GiB。现有 [swift_plugin.py](rl/swift_plugin.py) 通过 `rollout_infos.image_paths` 回传路径，避免把整批图片作为 base64 嵌入响应。训练端和采样端需能读取同一批图片，使用旧服务时需重启 rollout 加载插件。
+- [v13 参数](outputs/rl/train/v13-20261221-221711/args.json) 从 v12 的 `checkpoint-160` 恢复。合并本地日志时取 v12 的 1–160 步和 [v13 日志](outputs/rl/train/v13-20261221-221711/logging.jsonl) 的 161 步起，舍弃 v12 的 161–164 步和中断轮残留。按全局步数对齐，reward 每 4 步记录一次。两段使用同一个 W&B run `sr998382`。
+- 12 月 22 日核对到 step 260/1148，[v13 保存点](outputs/rl/train/v13-20261221-221711/last-checkpoint/) 指向 `checkpoint-260`。当前 rollout 显存预算已调至 0.75。再次恢复训练时先核对 v13 最新保存点。
+
 ### 保存与排查
 
 - v12 每份完整 checkpoint 约 118.46 GiB，8 份约 947.7 GiB。按 `save_total_limit=10` 估算，单个 run 保留的 checkpoint 约占 1.16 TiB，另计 rollout 输出和写入期间的临时峰值。
 - 对保存步 N，用 `elapsed_time[N+1] − elapsed_time[N] − step_time[N+1]` 估计额外等待，含日志和同步开销。前 6 次均值约 110 秒，计入 step 140 后前 7 次均值约 112 秒。快照截止到 160，尚未用 161 的时间差计算第 8 次。以 step 100 为例，模型分片写入约 10 秒，其余写入时间主要花在 DeepSpeed 优化器状态上。
 - W&B 查看 `train/reward`、`train/rewards/FormatReward/mean`、`train/frac_reward_zero_std`、`train/entropy/mean`、`train/kl` 和 `train/clip_ratio/region_mean`。分析 `completions.jsonl` 时按采样轮去重，注意同一批在多次更新间重复出现，核对每轮 128 条及其均分。排查框架行为可读 `space_rl` 中的 `swift/rollout/multi_turn.py`、`swift/rlhf_trainers/rollout_mixin.py` 和 `grpo_trainer.py`。
 
-### 评测待办
+### RL 评测交接
 
-用固定的 `outputs/sub_benchmark_test.json` 评估 RL checkpoint，按与 12 月 7 日 SFT 批次相同的 240 条任务、工具、采样和图像预算比较。SFT 基线为 83/240（34.58%），测试上限 50 轮、温度 1.0，训练上限 20 轮、温度 0.7。在线 SR 和预测值都不能填入实测结果表。关注 First-person 触及轮数上限的比例。训练中 GPU 2 由 rollout 服务占用，部署独立评测服务前重新核对显存余量。
+从项目根目录运行 `bash rl/scripts/eval.sh`，详见 [README 批量评测](README.md#rl-批量评测)。此前手动跑的 220 目录已删除，六个 checkpoint 均使用 `outputs/rl/eval/<训练目录>/checkpoint-<步数>/`。以每批 `run.json` 的 `checkpoint` 确认权重。不要重复启动正在运行的队列。
+
+| Training Run | Checkpoints | Status on 2026-12-22 |
+|---|---|---|
+| v13-20261221-221711 | 220 → 180 | [220 complete](outputs/rl/eval/v13-20261221-221711/checkpoint-220/summary.json), [180 started](outputs/rl/eval/v13-20261221-221711/checkpoint-180/summary.json) |
+| v12-20261220-134504 | 140 → 100 → 60 → 20 | Pending |
+
+- [RL-220 原始结果](outputs/rl/eval/v13-20261221-221711/checkpoint-220/results.json) 与 12 月 7 日 SFT 的 `benchmark.json`、`run.json.settings` 一致。测试上限 50 轮、温度 1.0，训练上限 20 轮、温度 0.7。按第 7 节复算，RL 成功 156/240（65.00%），SFT 成功 83/240（34.58%）。237/240 是 RL 自报成功数。两者都成功 63 条，仅 RL 成功 93 条，仅 SFT 成功 20 条，两者都失败 64 条。
+- 后续检查各批 `summary.json` 的完成数和错误数，再从 `results.json`、每条任务的 `conversation.json` 和 `trajectory.json` 复算 README 明细。仅将完整实测结果加入总表，保留 checkpoint 步数。六批完成后按训练步数升序与 SFT 比较，并对齐去重后的训练曲线。
 
 12 月 5 日基座和 12 月 7 日 SFT 的 Qwen3.5-9B 批次工具配置有差异。若要单独量化 SFT 收益，用相同工具、轮数和图像预算评估两组权重，并记录服务实际加载的 checkpoint 路径。
 
