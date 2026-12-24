@@ -22,11 +22,10 @@ import main_nav_batch as batch
 ROOT = Path.cwd()
 OUT = ROOT / 'outputs'
 TRAIN = OUT / 'rl/train'
-V12 = TRAIN / 'v12-20261220-134504'
 V13 = TRAIN / 'v13-20261221-221711'
 EVAL = OUT / 'rl/eval'
 VLLM = Path('/home/hw139426/workspace/miniconda3/envs/vllm/bin/vllm')
-STEPS = (220, 180, 140, 100, 60, 20)
+STEPS = (260, 300, 340, 380)
 MODEL = 'qwen3.5-9b'
 HOST, PORT = '127.0.0.1', 8001
 URL = f'http://{HOST}:{PORT}/v1'
@@ -38,7 +37,7 @@ def read(path):
 
 
 def paths(step):
-    ckpt = (V13 if step >= 180 else V12) / f'checkpoint-{step}'
+    ckpt = V13 / f'checkpoint-{step}'
     output = EVAL / ckpt.parent.name / ckpt.name
     return ckpt, output
 
@@ -65,20 +64,24 @@ def verify(ckpt):
         raise RuntimeError(f'Unexpected model on {PORT}, expected {ckpt}')
 
 
-def manual_server():
-    # Validate both the API and the exact local command before sending any signal.
-    ckpt, _ = paths(220)
-    verify(ckpt)
-    matches = []
-    for proc in psutil.process_iter(['cmdline', 'username']):
-        args = proc.info['cmdline'] or []
-        if (proc.info['username'] == psutil.Process().username()
-                and args[1:4] == [str(VLLM), 'serve', str(ckpt)]
-                and '--port' in args and args[args.index('--port') + 1] == str(PORT)):
-            matches.append(proc)
-    if len(matches) != 1:
-        raise RuntimeError('Cannot uniquely identify the manual 220 server. Leaving it alone.')
-    return matches[0]
+def checkpoint_ready(step):
+    # Swift updates last-checkpoint after saving. A directory alone may be partial.
+    try:
+        latest = (V13 / 'last-checkpoint').readlink().name
+    except FileNotFoundError:
+        # The trainer can briefly remove the link while replacing it.
+        return False
+    if int(latest.removeprefix('checkpoint-')) < step:
+        return False
+    ckpt, _ = paths(step)
+    if not ckpt.is_dir():
+        raise RuntimeError(f'{ckpt} is missing. Check save_total_limit and the training run.')
+    if read(ckpt / 'trainer_state.json')['global_step'] != step:
+        raise RuntimeError(f'Unexpected trainer step in {ckpt}')
+    shards = set(read(ckpt / 'model.safetensors.index.json')['weight_map'].values())
+    if not shards or not all(path.is_file() and path.stat().st_size for path in map(ckpt.joinpath, shards)):
+        raise RuntimeError(f'Missing or empty weights in {ckpt}')
+    return True
 
 
 def manual_batch_running():
@@ -111,21 +114,17 @@ def start(ckpt, log):
     ], env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
 
 
-def evaluate(ckpt, output, server=None):
+def evaluate(ckpt, output):
     output.mkdir(parents=True, exist_ok=True)
     if not (output / 'run.json').exists():
         batch.write_json(output / 'benchmark.json', batch.load_benchmark())
         batch.write_json(output / 'run.json', dict(batch.run_metadata(), checkpoint=str(ckpt)))
     print(f'Evaluating {ckpt} -> {output}')
-    manual = server is not None
-    if not manual:
-        with (output / 'vllm.log').open('a') as log:
-            server = start(ckpt, log)
+    with (output / 'vllm.log').open('a') as log:
+        server = start(ckpt, log)
     try:
         deadline = time.monotonic() + 3600
         while True:
-            if manual:
-                break
             if server.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError(f"Server startup failed. See {output / 'vllm.log'}")
             try:
@@ -143,9 +142,7 @@ def evaluate(ckpt, output, server=None):
                 return
         raise RuntimeError(f'Unresolved task errors in {output}. Rerun after checking results.json.')
     finally:
-        if manual and server != manual_server():
-            raise RuntimeError('Server changed during evaluation.')
-        if manual or server.poll() is None:
+        if server.poll() is None:
             server.terminate()
             server.wait(timeout=180)
         time.sleep(10)
@@ -155,7 +152,14 @@ def main():
     if sys.argv[1:] not in ([], ['--check']):
         raise SystemExit('Usage: bash rl/scripts/eval.sh [--check]')
     lock = os.open(TRAIN, os.O_RDONLY)
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        run_queue()
+    finally:
+        os.close(lock)
+
+
+def run_queue():
     batch.MODEL, batch.GOAL_MODE, batch.MAX_CONCURRENT_TASKS = MODEL, 'both', 1
     tasks = batch.load_benchmark()
     if not VLLM.is_file() or len(tasks) != 240:
@@ -174,30 +178,20 @@ def main():
         if finished(output):
             print(f'Skip completed {output}')
             continue
-        shards = set(read(ckpt / 'model.safetensors.index.json')['weight_map'].values())
-        if not shards or not all((ckpt / shard).is_file() for shard in shards):
-            raise RuntimeError(f'Missing weights in {ckpt}')
-        print(f'Ready: {ckpt.name} -> {output}')
+        if sys.argv[1:]:
+            status = 'Ready' if checkpoint_ready(step) else 'Waiting for save'
+            print(f'{status}: {ckpt.name} -> {output}')
+            continue
+        while not checkpoint_ready(step):
+            print(f'Waiting for {ckpt.name} to finish saving. Checking again in 60 seconds.')
+            time.sleep(60)
+        if manual_batch_running():
+            raise RuntimeError('Another manual batch is running. Avoiding duplicate tasks.')
+        evaluate(ckpt, output)
     if sys.argv[1:]:
         if busy():
-            print('Manual 220 server PID:', manual_server().pid)
-            print('Manual batch running:', manual_batch_running())
-        return
-    if all(finished(paths(step)[1]) for step in STEPS):
-        return
-    if manual_batch_running():
-        raise RuntimeError('Another manual batch is running. Avoiding duplicate tasks.')
-    server = manual_server() if busy() else None
-    if server and finished(paths(220)[1]):
-        server.terminate()
-        server.wait(timeout=180)
-        time.sleep(10)
-        server = None
-    for step in STEPS:
-        ckpt, output = paths(step)
-        if not finished(output):
-            evaluate(ckpt, output, server)
-            server = None
+            raise RuntimeError('Port 8001 is occupied. Existing server left untouched.')
+        print('Port 8001 is free. Manual batch running:', manual_batch_running())
 
 
 if __name__ == '__main__':
