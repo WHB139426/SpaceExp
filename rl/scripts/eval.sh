@@ -25,7 +25,7 @@ TRAIN = OUT / 'rl/train'
 V13 = TRAIN / 'v13-20261221-221711'
 EVAL = OUT / 'rl/eval'
 VLLM = Path('/home/hw139426/workspace/miniconda3/envs/vllm/bin/vllm')
-STEPS = (260, 300, 340, 380)
+STEPS = (420, 460, 500)
 MODEL = 'qwen3.5-9b'
 HOST, PORT = '127.0.0.1', 8001
 URL = f'http://{HOST}:{PORT}/v1'
@@ -85,9 +85,10 @@ def checkpoint_ready(step):
 
 
 def manual_batch_running():
-    for process in psutil.process_iter(['cmdline', 'username']):
+    uid = os.getuid()
+    for process in psutil.process_iter(['cmdline', 'uids']):
         args = process.info['cmdline'] or []
-        if process.info['username'] != psutil.Process().username():
+        if not process.info['uids'] or process.info['uids'].real != uid:
             continue
         for arg in args[1:]:
             if Path(arg).name == 'main_nav_batch.py':

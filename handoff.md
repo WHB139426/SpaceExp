@@ -2,14 +2,14 @@
 
 ## 新 session 先读这里
 
-**交接快照为 2026-12-23 20:06（America/Los_Angeles）。** 项目根目录是 `/data4/haibo/code/SpaceExp`，场景数据在 `/data4/haibo/data/3D_Env`。下面的相对路径都从项目根目录算起。接手时先刷新进度，再回答用户。
+**交接快照为 2026-12-24 16:08（America/Los_Angeles）。** 项目根目录是 `/data4/haibo/code/SpaceExp`，场景数据在 `/data4/haibo/data/3D_Env`。下面的相对路径都从项目根目录算起。接手时先刷新进度，再回答用户。
 
 **研究目标**是让多模态模型根据目标图在重建的室内场景中导航。模型用相机工具移动、转向和结束任务，Blender 返回第一视角观察。每对起终点有两种目标图，First-person 是目标视角照片，Top-down 是标出位置和朝向的俯视图。场景重建、benchmark、基座评测和 Qwen3.5-9B 的 SFT 已完成。当前研究问题是 **GRPO 能否提高固定测试集成功率，以及收益集中在哪些训练阶段**。
 
 ### 训练与评测进度
 
-- **训练**。GPU 0、1 训练，GPU 2 运行 rollout 服务（8010）。v13 的日志到 **373/1148**，最近保存点为 `checkpoint-360`。v12 和 v13 属于同一次实验，v13 从 v12 的 `checkpoint-160` 恢复。画曲线时用 v12 的 1–160 步接 v13 的 161 步起，丢弃 v12 重复的 161–164 步。每 4 步采样一次，每轮 16 个 prompt × 8 条轨迹。训练奖励要求终点双达标，达标区间内线性衰减，整条轨迹任一轮格式错误即归零。[训练配置与中断记录](#11-多轮-grpo)
-- **独立评测**。评测使用 GPU 2 和端口 8001。`rl/scripts/eval.sh` 当前队列为 **260 → 300 → 340 → 380**，全部来自 v13。首轮 20、60、100、140、180、220 六批均已完成，共 1,440 条 RL 评测轨迹，无运行异常。首轮 220、180 来自 v13，20–140 来自 v12。结果在 `outputs/rl/eval/<训练目录>/checkpoint-<步数>/`，与训练权重目录 `outputs/rl/train/` 分开。旧的手动 220 批次已删除。[评测交接](#rl-评测交接)
+- **训练**。GPU 0、1 训练，GPU 2 运行 rollout 服务（8010）。v13 的日志到 **460/1148**，最近保存点为 `checkpoint-460`。v12 和 v13 属于同一次实验，v13 从 v12 的 `checkpoint-160` 恢复。画曲线时用 v12 的 1–160 步接 v13 的 161 步起，丢弃 v12 重复的 161–164 步。每 4 步采样一次，每轮 16 个 prompt × 8 条轨迹。训练奖励要求终点双达标，达标区间内线性衰减，整条轨迹任一轮格式错误即归零。[训练配置与中断记录](#11-多轮-grpo)
+- **独立评测**。评测使用 GPU 2 和端口 8001。`rl/scripts/eval.sh` 当前队列为 **420 → 460 → 500**，全部来自 v13。420 和 460 已保存，若轮到 500 时尚未保存，脚本每 60 秒重查一次。前两轮 20–380 共十批均已完成，共 2,400 条 RL 评测轨迹，无运行异常。首轮 220、180 来自 v13，20–140 来自 v12。结果在 `outputs/rl/eval/<训练目录>/checkpoint-<步数>/`，与训练权重目录 `outputs/rl/train/` 分开。旧的手动 220 批次已删除。[评测交接](#rl-评测交接)
 
 Train Step 是 GRPO 的累计优化器更新次数，SFT 记为 0。FP 和 TD 分别为 First-person、Top-down，各 120 条。Overall 按全部 240 条任务计算。PE、DE 和 Avg. Steps 均包含失败任务。Avg. Steps 按每条对话保存的 assistant 轮数取均值，包含 `finish_task`。
 
@@ -22,8 +22,12 @@ Train Step 是 GRPO 的累计优化器更新次数，SFT 记为 0。FP 和 TD �
 | [RL-140](outputs/rl/eval/v12-20261220-134504/checkpoint-140/) | 140 | 74.17% | 0.576 | 17.89 | 18.29 | 55.83% | 0.522 | 26.44 | 9.73 | 65.00% | 0.549 | 22.17 | 14.01 |
 | [RL-180](outputs/rl/eval/v13-20261221-221711/checkpoint-180/) | 180 | 70.00% | 0.584 | 16.03 | 20.59 | 59.17% | 0.510 | 22.88 | 11.70 | 64.58% | 0.547 | 19.46 | 16.15 |
 | [RL-220](outputs/rl/eval/v13-20261221-221711/checkpoint-220/) | 220 | 71.67% | 0.596 | 18.45 | 15.06 | 58.33% | 0.481 | 22.78 | 10.08 | 65.00% | 0.538 | 20.61 | 12.57 |
+| [RL-260](outputs/rl/eval/v13-20261221-221711/checkpoint-260/) | 260 | 71.67% | 0.586 | 16.60 | 17.98 | 60.00% | 0.491 | 25.40 | 12.03 | 65.83% | 0.538 | 21.00 | 15.00 |
+| [RL-300](outputs/rl/eval/v13-20261221-221711/checkpoint-300/) | 300 | 80.00% | 0.565 | 16.61 | 17.88 | 65.00% | 0.483 | 23.15 | 12.08 | 72.50% | 0.524 | 19.88 | 14.98 |
+| [RL-340](outputs/rl/eval/v13-20261221-221711/checkpoint-340/) | 340 | 76.67% | 0.534 | 17.17 | 18.69 | 66.67% | 0.458 | 21.71 | 14.05 | 71.67% | 0.496 | 19.44 | 16.37 |
+| [RL-380](outputs/rl/eval/v13-20261221-221711/checkpoint-380/) | 380 | 76.67% | 0.549 | 15.54 | 18.14 | 60.83% | 0.412 | 22.05 | 15.39 | 68.75% | 0.481 | 18.80 | 16.77 |
 
-SFT 和六批 RL 评测使用相同的任务清单和评测设置。成功要求 `finish_task`、最终位置误差 ≤ 0.5 m、朝向误差 ≤ 30° 三者同时成立。**不要把 `summary.json` 的自报成功率当成 SR**。例如 RL-220 的自报值是 98.75%。按[评分与复算](#评分与复算)读取 `results.json`。RL-20 成功 117/240，比 SFT 多 34 条。RL-60 成功 142/240，比 SFT 多 59 条。RL-100 成功 156/240，之后到 RL-220 的各次评测相差不超过 1 条任务。六个 RL 测试点中，RL-220 的整体 PE 最低，RL-180 的整体 DE 最低，RL-20 平均交互轮数最少。
+SFT 和十批已完成的 RL 评测使用相同的任务清单和评测设置。成功要求 `finish_task`、最终位置误差 ≤ 0.5 m、朝向误差 ≤ 30° 三者同时成立。**不要把 `summary.json` 的自报成功率当成 SR**。例如 RL-220 的自报值是 98.75%。按[评分与复算](#评分与复算)读取 `results.json`。RL-20 成功 117/240，比 SFT 多 34 条。RL-60 成功 142/240，比 SFT 多 59 条。RL-100 成功 156/240，之后到 RL-220 的各次评测相差不超过 1 条任务。RL-260、RL-300、RL-340、RL-380 分别成功 158、174、172、165 条。十个已完成的 RL 测试点中，RL-300 整体 SR 最高（72.50%），RL-380 的整体 PE 和 DE 最低（0.481 m、18.80°），RL-20 平均交互轮数最少。
 
 ### 接手时先只读核对
 
@@ -43,7 +47,7 @@ PYTHON
 
 若已有更新的 run，先检查其 `args.json` 的 `resume_from_checkpoint`，确认是否延续本实验。训练参数以各 run 的 `args.json`、当时代码和轨迹为准，评测权重和配置查各批的 `run.json`。脚本顶部参数可能已经变化。
 
-**六批结果已复算并写入 [README 总表](README.md#导航评估) 和 [checkpoint 对比表](README.md#rl-checkpoint-对比)**。后续若要判断 220 步之后的趋势，需使用相同测试设置评测更晚的权重。不要把在线训练 SR 填入测试表。
+**十批 RL 结果已复算并写入 [README 总表](README.md#导航评估) 和 [checkpoint 对比表](README.md#rl-checkpoint-对比)**。前两轮评测已完成。第三轮队列已配置，接手时先核实启动及完成状态。RL-380 比 RL-340 的 Top-down 少成功 7 条，First-person 成功数持平。不要把在线训练 SR 填入测试表。
 
 接手无需重新启动任何进程。若发现进度不变，先检查宿主机进程、训练日志和当前评测目录的 `vllm.log`。仅在用户要求恢复且确认原进程已退出后，参考 [训练续跑](README.md#启动与续训) 或 [评测续跑](README.md#rl-批量评测)。直接执行 `bash rl/scripts/train.sh` 默认从 SFT 新开训练。
 
@@ -243,7 +247,7 @@ DeepSeek 本地 checkpoint 48 shards 合计约 475.25 GiB，其中 Engram 表及
 
 ## 7. 评估规则与当前总表
 
-新一轮评测表在 [README 导航评估](README.md#导航评估)。当前共 21 组评测，批次目录可从表下说明定位。最近需要接续的记录如下。
+新一轮评测表在 [README 导航评估](README.md#导航评估)。当前共 25 组评测，批次目录可从表下说明定位。最近需要接续的记录如下。
 
 | Model | Reasoning Effort | First-person | Top-down | Run Notes |
 |---|---|---:|---:|---|
@@ -254,6 +258,10 @@ DeepSeek 本地 checkpoint 48 shards 合计约 475.25 GiB，其中 Engram 表及
 | Qwen3.5-9B (RL-140) | Off | 89/120 | 67/120 | [评测结果](outputs/rl/eval/v12-20261220-134504/checkpoint-140/results.json) 全部完成，无异常，8 条达 50 轮上限。 |
 | Qwen3.5-9B (RL-180) | Off | 84/120 | 71/120 | [评测结果](outputs/rl/eval/v13-20261221-221711/checkpoint-180/results.json) 全部完成，无异常，15 条达 50 轮上限。 |
 | Qwen3.5-9B (RL-220) | Off | 86/120 | 70/120 | [12 月 22 日批次](outputs/rl/eval/v13-20261221-221711/checkpoint-220/) 全部完成，无异常，3 条 First-person 达 50 轮上限。 |
+| Qwen3.5-9B (RL-260) | Off | 86/120 | 72/120 | [评测结果](outputs/rl/eval/v13-20261221-221711/checkpoint-260/results.json) 全部完成，无异常，11 条达 50 轮上限。 |
+| Qwen3.5-9B (RL-300) | Off | 96/120 | 78/120 | [评测结果](outputs/rl/eval/v13-20261221-221711/checkpoint-300/results.json) 全部完成，无异常，9 条达 50 轮上限。 |
+| Qwen3.5-9B (RL-340) | Off | 92/120 | 80/120 | [评测结果](outputs/rl/eval/v13-20261221-221711/checkpoint-340/results.json) 全部完成，无异常，8 条达 50 轮上限。 |
+| Qwen3.5-9B (RL-380) | Off | 92/120 | 73/120 | [评测结果](outputs/rl/eval/v13-20261221-221711/checkpoint-380/results.json) 全部完成，无异常，13 条达 50 轮上限。 |
 | Qwen3.5-9B | On | 1/120 | 1/120 | [12 月 15 日批次](outputs/nav_batch_qwen3.5-9b_both_20261215_134806_449950/) 开启 thinking，50 轮上限。两组各 3 条达到输出 token 上限，计入分母。 |
 | Qwen3.8-27B | Low | 13/120 | 0/120 | [12 月 9 日批次](outputs/nav_batch_qwen3.8-27b_both_20261209_093406_856913/) 使用 30 轮及统一动作工具，无报错。 |
 | Qwen3.8-27B | XHigh | 27/120 | 5/120 | [12 月 9 日批次](outputs/nav_batch_qwen3.8-27b_both_20261209_093527_533852/) 与 Low 使用相同轮数和工具配置。2 条 Top-down 达输出上限，计入分母。 |
@@ -394,14 +402,15 @@ Terra top-down 的 120/120 已独立读取源场景 `cameras.json` 和保存的 
 
 从项目根目录运行 `bash rl/scripts/eval.sh`，详见 [README 批量评测](README.md#rl-批量评测)。当前脚本逐个检查权重，未保存的步数每 60 秒重查一次，只有 8001 空闲时才部署。此前手动跑的 220 目录已删除，所有 checkpoint 均使用 `outputs/rl/eval/<训练目录>/checkpoint-<步数>/`。以每批 `run.json` 的 `checkpoint` 确认权重。不要重复启动正在运行的队列。
 
-| Training Run | Checkpoints | Status on 2026-12-23 |
+| Training Run | Checkpoints | Status on 2026-12-24 |
 |---|---|---|
-| v13-20261221-221711 | 260 → 300 → 340 → 380 | Queue configured, 260/300/340 saved, 380 pending at step 373 |
+| v13-20261221-221711 | 420 → 460 → 500 | Queue configured, 420 and 460 saved, 500 pending at step 460 |
+| v13-20261221-221711 | 260 → 300 → 340 → 380 | [260 complete](outputs/rl/eval/v13-20261221-221711/checkpoint-260/summary.json), [300 complete](outputs/rl/eval/v13-20261221-221711/checkpoint-300/summary.json), [340 complete](outputs/rl/eval/v13-20261221-221711/checkpoint-340/summary.json), [380 complete](outputs/rl/eval/v13-20261221-221711/checkpoint-380/summary.json) |
 | v13-20261221-221711 | 220 → 180 | [220 complete](outputs/rl/eval/v13-20261221-221711/checkpoint-220/summary.json), [180 complete](outputs/rl/eval/v13-20261221-221711/checkpoint-180/summary.json) |
 | v12-20261220-134504 | 140 → 100 → 60 → 20 | [140 complete](outputs/rl/eval/v12-20261220-134504/checkpoint-140/summary.json), [100 complete](outputs/rl/eval/v12-20261220-134504/checkpoint-100/summary.json), [60 complete](outputs/rl/eval/v12-20261220-134504/checkpoint-60/summary.json), [20 complete](outputs/rl/eval/v12-20261220-134504/checkpoint-20/summary.json) |
 
 - [RL-220 原始结果](outputs/rl/eval/v13-20261221-221711/checkpoint-220/results.json) 与 12 月 7 日 SFT 的 `benchmark.json`、`run.json.settings` 一致。测试上限 50 轮、温度 1.0，训练上限 20 轮、温度 0.7。按第 7 节复算，RL 成功 156/240（65.00%），SFT 成功 83/240（34.58%）。237/240 是 RL 自报成功数。两者都成功 63 条，仅 RL 成功 93 条，仅 SFT 成功 20 条，两者都失败 64 条。
-- 后续检查各批 `summary.json` 的完成数和错误数，再从 `results.json`、每条任务的 `conversation.json` 和 `trajectory.json` 复算 README 明细。仅将完整实测结果加入总表，保留 checkpoint 步数。比较六批与 SFT 时按训练步数升序排列，训练曲线按 v12 和 v13 的续训边界去重。
+- 后续检查各批 `summary.json` 的完成数和错误数，再从 `results.json`、每条任务的 `conversation.json` 和 `trajectory.json` 复算 README 明细。仅将完整实测结果加入总表，保留 checkpoint 步数。比较各批与 SFT 时按训练步数升序排列，训练曲线按 v12 和 v13 的续训边界去重。
 
 12 月 5 日基座和 12 月 7 日 SFT 的 Qwen3.5-9B 批次工具配置有差异。若要单独量化 SFT 收益，用相同工具、轮数和图像预算评估两组权重，并记录服务实际加载的 checkpoint 路径。
 
